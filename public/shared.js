@@ -212,13 +212,48 @@ export async function sendTextMeme({ roomId, token, text, sender, textColor, bgC
 }
 
 /**
+ * Make any floating panel smoothly draggable within the viewport by its header bar.
+ */
+export function makePanelDraggable(panelEl, handleEl) {
+  handleEl.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('button')) return;
+    e.preventDefault();
+    const rect = panelEl.getBoundingClientRect();
+    const offsetX = e.clientX - rect.left;
+    const offsetY = e.clientY - rect.top;
+
+    const onMove = (ev) => {
+      const nextLeft = Math.max(8, Math.min(window.innerWidth - rect.width - 8, ev.clientX - offsetX));
+      const nextTop = Math.max(8, Math.min(window.innerHeight - 40, ev.clientY - offsetY));
+      panelEl.style.left = `${nextLeft}px`;
+      panelEl.style.top = `${nextTop}px`;
+      panelEl.style.right = 'auto';
+      panelEl.style.bottom = 'auto';
+    };
+
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  });
+}
+
+export const RTC_CONFIG = {
+  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+};
+
+/**
  * Reconnecting WebSocket client for StreamStage rooms.
  */
 export class RoomSocket {
-  constructor({ roomId, token, name, onMessage, onStatus }) {
+  constructor({ roomId, token, name, email, onMessage, onStatus }) {
     this.roomId = roomId;
     this.token = token;
     this.name = name || '';
+    this.email = email || '';
     this.onMessage = onMessage;
     this.onStatus = onStatus;
     this.ws = null;
@@ -232,6 +267,7 @@ export class RoomSocket {
     if (this.closed) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const qs = new URLSearchParams({ token: this.token, name: this.name });
+    if (this.email) qs.set('email', this.email);
     const url = `${proto}//${location.host}/ws/${encodeURIComponent(this.roomId)}?${qs}`;
 
     this.onStatus?.('connecting');
@@ -261,9 +297,9 @@ export class RoomSocket {
 
     ws.onclose = (ev) => {
       clearInterval(this.pingTimer);
-      if (ev.code === 4001) {
+      if (ev.code === 4001 || ev.code === 4003) {
         this.closed = true;
-        this.onStatus?.('revoked');
+        this.onStatus?.(ev.code === 4003 ? 'removed' : 'revoked');
         return;
       }
       this.onStatus?.('disconnected');

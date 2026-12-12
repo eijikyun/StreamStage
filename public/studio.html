@@ -55,6 +55,9 @@
           </div>
 
           <div style="display: flex; align-items: center; gap: 6px">
+            <button id="streamPreviewBtn" class="btn btn-sm" type="button" title="Comparte tu OBS o pantalla en baja calidad (<300 ms) con tus mods">
+              Retransmitir vista
+            </button>
             <button id="camGuideBtn" class="btn btn-ghost btn-sm" type="button" title="Mostrar u ocultar guía de cámara">
               Guía cámara
             </button>
@@ -193,6 +196,15 @@
         </div>
 
         <div>
+          <label class="field-label">Moderadores autorizados (solo estos correos pueden abrir el tablero)</label>
+          <form id="addModForm" class="copy-row">
+            <input id="addModEmailInput" class="input" type="email" placeholder="correo_del_mod@gmail.com" required />
+            <button class="btn btn-primary" type="submit">Añadir</button>
+          </form>
+          <div id="allowedModsList" class="mod-chip-list"></div>
+        </div>
+
+        <div>
           <label class="field-label">Enlace para moderadores (pide login con Google y código)</label>
           <div class="copy-row">
             <input id="modUrlInput" class="input" readonly />
@@ -220,11 +232,25 @@
       </div>
     </div>
 
+    <!-- Floating draggable low-latency preview panel (480p @ 15fps) -->
+    <div id="studioPreviewFloat" class="floating-preview">
+      <div id="studioPreviewBar" class="floating-preview-bar">
+        <span>Vista en vivo (480p)</span>
+        <div class="floating-preview-actions">
+          <button id="studioPreviewSizeBtn" type="button" title="Cambiar tamaño">Mini</button>
+          <button id="studioPreviewStopBtn" type="button" title="Detener retransmisión">Parar</button>
+        </div>
+      </div>
+      <video id="studioPreviewVideo" class="floating-preview-video" autoplay muted playsinline></video>
+    </div>
+
     <script type="module">
       import {
         InteractiveStage,
+        RTC_CONFIG,
         RoomSocket,
         copyText,
+        makePanelDraggable,
         sendTextMeme,
         showToast,
         uploadMedia,
@@ -242,7 +268,10 @@
       let settings = { allowModsLive: false, mutedAll: false, defaultDurationSec: 0 };
       let tray = new Map();
       let alerts = new Map();
+      let allowedMods = [];
       let showCamGuide = false;
+      let localPreviewStream = null;
+      const rtcPeers = new Map(); // viewerId -> RTCPeerConnection
 
       const els = {
         roomTitle: document.getElementById('roomTitle'),
@@ -279,6 +308,15 @@
         obsUrlInput: document.getElementById('obsUrlInput'),
         modUrlInput: document.getElementById('modUrlInput'),
         modCodeInput: document.getElementById('modCodeInput'),
+        addModForm: document.getElementById('addModForm'),
+        addModEmailInput: document.getElementById('addModEmailInput'),
+        allowedModsList: document.getElementById('allowedModsList'),
+        streamPreviewBtn: document.getElementById('streamPreviewBtn'),
+        studioPreviewFloat: document.getElementById('studioPreviewFloat'),
+        studioPreviewBar: document.getElementById('studioPreviewBar'),
+        studioPreviewVideo: document.getElementById('studioPreviewVideo'),
+        studioPreviewSizeBtn: document.getElementById('studioPreviewSizeBtn'),
+        studioPreviewStopBtn: document.getElementById('studioPreviewStopBtn'),
         copyObsBtn: document.getElementById('copyObsBtn'),
         copyModBtn: document.getElementById('copyModBtn'),
         copyModCodeBtn: document.getElementById('copyModCodeBtn'),
@@ -504,10 +542,31 @@
                 stage.setItems(msg.stage || []);
                 tray = new Map((msg.tray || []).map((i) => [i.id, i]));
                 alerts = new Map((msg.alerts || []).map((a) => [a.id, a]));
+                allowedMods = msg.allowedMods || [];
                 renderTray();
                 renderAlerts();
+                renderAllowedMods();
                 updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
                 break;
+              case 'mods:list':
+                allowedMods = msg.allowedMods || [];
+                renderAllowedMods();
+                break;
+              case 'rtc:request_offer':
+                if (localPreviewStream && msg.viewerId) {
+                  createRtcOfferForViewer(msg.viewerId);
+                }
+                break;
+              case 'rtc:answer': {
+                const pc = rtcPeers.get(msg.fromId);
+                if (pc && msg.sdp) pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+                break;
+              }
+              case 'rtc:ice': {
+                const pc = rtcPeers.get(msg.fromId);
+                if (pc && msg.candidate) pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                break;
+              }
               case 'alert:added':
                 alerts.set(msg.alert.id, msg.alert);
                 renderAlerts();
@@ -751,6 +810,118 @@
           renderAlerts();
         }
       }, 1000);
+
+      // --- Manual Moderator Whitelist ---
+      function renderAllowedMods() {
+        els.allowedModsList.innerHTML = '';
+        if (!allowedMods.length) {
+          els.allowedModsList.innerHTML =
+            '<div style="font-size:12px;color:var(--muted);padding:6px 2px">Aún no has agregado moderadores. Solo los correos de esta lista podrán entrar.</div>';
+          return;
+        }
+        for (const email of allowedMods) {
+          const row = document.createElement('div');
+          row.className = 'mod-chip-row';
+          const span = document.createElement('span');
+          span.textContent = email;
+          const rm = document.createElement('button');
+          rm.type = 'button';
+          rm.className = 'btn btn-ghost btn-sm';
+          rm.textContent = 'Quitar';
+          rm.onclick = () => {
+            socket.send({ type: 'mods:remove', email });
+            showToast(`Moderador quitado: ${email}`);
+          };
+          row.append(span, rm);
+          els.allowedModsList.append(row);
+        }
+      }
+
+      els.addModForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const email = els.addModEmailInput.value.trim().toLowerCase();
+        if (!email) return;
+        socket.send({ type: 'mods:add', email });
+        els.addModEmailInput.value = '';
+        showToast(`Moderador autorizado: ${email}`);
+      });
+
+      // --- Draggable Low-Latency WebRTC Preview (480p @ 15fps) ---
+      makePanelDraggable(els.studioPreviewFloat, els.studioPreviewBar);
+
+      els.studioPreviewSizeBtn.onclick = () => {
+        const isCompact = els.studioPreviewFloat.classList.toggle('compact');
+        els.studioPreviewSizeBtn.textContent = isCompact ? 'Normal' : 'Mini';
+      };
+
+      async function createRtcOfferForViewer(viewerId) {
+        if (!localPreviewStream) return;
+        const old = rtcPeers.get(viewerId);
+        if (old) old.close();
+
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        rtcPeers.set(viewerId, pc);
+
+        for (const track of localPreviewStream.getTracks()) {
+          pc.addTrack(track, localPreviewStream);
+        }
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            socket.send({ type: 'rtc:ice', targetId: viewerId, candidate: e.candidate });
+          }
+        };
+
+        pc.onconnectionstatechange = () => {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
+            pc.close();
+            rtcPeers.delete(viewerId);
+          }
+        };
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        socket.send({ type: 'rtc:offer', targetId: viewerId, sdp: offer });
+      }
+
+      function stopStreamPreview() {
+        if (localPreviewStream) {
+          for (const t of localPreviewStream.getTracks()) t.stop();
+          localPreviewStream = null;
+        }
+        for (const pc of rtcPeers.values()) pc.close();
+        rtcPeers.clear();
+        els.studioPreviewVideo.srcObject = null;
+        els.studioPreviewFloat.classList.remove('open');
+        els.streamPreviewBtn.textContent = 'Retransmitir vista';
+        els.streamPreviewBtn.classList.remove('btn-danger-soft');
+        socket?.send({ type: 'rtc:stream_state', active: false });
+      }
+
+      async function startStreamPreview() {
+        try {
+          const stream = await navigator.mediaDevices.getDisplayMedia({
+            video: { width: { max: 854 }, height: { max: 480 }, frameRate: { max: 15 } },
+            audio: false,
+          });
+          localPreviewStream = stream;
+          els.studioPreviewVideo.srcObject = stream;
+          els.studioPreviewFloat.classList.add('open');
+          els.streamPreviewBtn.textContent = 'Detener vista';
+          els.streamPreviewBtn.classList.add('btn-danger-soft');
+          stream.getVideoTracks()[0]?.addEventListener('ended', stopStreamPreview);
+          socket.send({ type: 'rtc:stream_state', active: true });
+          showToast('Retransmitiendo vista ligera (480p) a tus mods');
+        } catch {
+          showToast('No se inició la retransmisión de vista');
+        }
+      }
+
+      els.streamPreviewBtn.onclick = () => {
+        if (localPreviewStream) stopStreamPreview();
+        else startStreamPreview();
+      };
+      els.studioPreviewStopBtn.onclick = stopStreamPreview;
     </script>
   </body>
 </html>

@@ -42,6 +42,8 @@ export class StreamRoom extends DurableObject<Env> {
   private stage: Map<string, StageItem> = new Map();
   private tray: Map<string, TrayItem> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
+  private allowedMods: Set<string> = new Set();
+  private previewActive = false;
   private topZ = 1;
   private loaded = false;
 
@@ -60,12 +62,13 @@ export class StreamRoom extends DurableObject<Env> {
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    const [meta, settings, stageArr, trayArr, alertsArr, topZ] = await Promise.all([
+    const [meta, settings, stageArr, trayArr, alertsArr, allowedModsArr, topZ] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
       this.ctx.storage.get<StageItem[]>('stage'),
       this.ctx.storage.get<TrayItem[]>('tray'),
       this.ctx.storage.get<ScheduledAlert[]>('alerts'),
+      this.ctx.storage.get<string[]>('allowedMods'),
       this.ctx.storage.get<number>('topZ'),
     ]);
     this.meta = meta ?? null;
@@ -73,6 +76,7 @@ export class StreamRoom extends DurableObject<Env> {
     this.stage = new Map((stageArr ?? []).map((item) => [item.id, item]));
     this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
     this.alerts = new Map((alertsArr ?? []).map((a) => [a.id, a]));
+    this.allowedMods = new Set((allowedModsArr ?? []).map((e) => e.toLowerCase()));
     this.topZ = topZ ?? 1;
     this.pruneExpired(false);
     this.loaded = true;
@@ -84,8 +88,32 @@ export class StreamRoom extends DurableObject<Env> {
       stage: Array.from(this.stage.values()),
       tray: Array.from(this.tray.values()),
       alerts: Array.from(this.alerts.values()),
+      allowedMods: Array.from(this.allowedMods.values()),
       topZ: this.topZ,
     });
+  }
+
+  private isModEmailAllowed(email?: string | null): boolean {
+    if (!email) return false;
+    const norm = email.trim().toLowerCase();
+    if (!norm) return false;
+    if (this.meta?.ownerEmail && this.meta.ownerEmail.toLowerCase() === norm) return true;
+    return this.allowedMods.has(norm);
+  }
+
+  private sendToClient(clientId: string, payload: unknown): void {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (att?.clientId === clientId) {
+        try {
+          ws.send(raw);
+        } catch {
+          // ignore
+        }
+        return;
+      }
+    }
   }
 
   private resolveRole(token: string | null): Role | null {
@@ -194,6 +222,10 @@ export class StreamRoom extends DurableObject<Env> {
         return new Response('Invalid or expired room token', { status: 401 });
       }
       const rawName = (url.searchParams.get('name') ?? '').trim().slice(0, 32);
+      const email = (url.searchParams.get('email') ?? '').trim().toLowerCase();
+      if (role === 'mod' && !this.isModEmailAllowed(email)) {
+        return new Response('Moderator email not authorized', { status: 403 });
+      }
       const name = rawName || (role === 'admin' ? 'Streamer' : role === 'mod' ? 'Mod' : 'OBS');
 
       const pair = new WebSocketPair();
@@ -203,6 +235,7 @@ export class StreamRoom extends DurableObject<Env> {
         clientId: crypto.randomUUID(),
         role,
         name,
+        email: email || undefined,
       };
 
       this.ctx.acceptWebSocket(server, [role]);
@@ -214,6 +247,7 @@ export class StreamRoom extends DurableObject<Env> {
       server.send(
         JSON.stringify({
           type: 'sync',
+          clientId: attachment.clientId,
           role,
           roomId: this.meta!.roomId,
           title: this.meta!.title,
@@ -221,6 +255,8 @@ export class StreamRoom extends DurableObject<Env> {
           stage: Array.from(this.stage.values()),
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
           alerts: role === 'admin' ? Array.from(this.alerts.values()) : [],
+          allowedMods: role === 'admin' ? Array.from(this.allowedMods.values()) : [],
+          previewActive: this.previewActive,
           presence: this.getPresence(),
         })
       );
@@ -235,12 +271,14 @@ export class StreamRoom extends DurableObject<Env> {
         roomId?: string;
         title?: string;
         ownerUserId?: string;
+        ownerEmail?: string;
       };
       if (!this.meta) {
         this.meta = {
           roomId: body.roomId || `stage-${generateToken(4)}`,
           title: (body.title || 'Mi Directo').trim().slice(0, 60),
           ownerUserId: body.ownerUserId,
+          ownerEmail: body.ownerEmail?.trim().toLowerCase(),
           createdAt: Date.now(),
           tokens: {
             adminToken: generateToken(24),
@@ -278,10 +316,25 @@ export class StreamRoom extends DurableObject<Env> {
       });
     }
 
+    if (url.pathname === '/check-mod-email' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { email?: string };
+      if (!this.meta) return Response.json({ allowed: false, error: 'Sala no encontrada' }, { status: 404 });
+      return Response.json({
+        allowed: this.isModEmailAllowed(body.email),
+        title: this.meta.title,
+      });
+    }
+
     if (url.pathname === '/verify-mod-code' && request.method === 'POST') {
-      const body = (await request.json().catch(() => ({}))) as { code?: string };
+      const body = (await request.json().catch(() => ({}))) as { code?: string; email?: string };
       if (!this.meta) {
         return Response.json({ error: 'Sala no encontrada' }, { status: 404 });
+      }
+      if (!this.isModEmailAllowed(body.email)) {
+        return Response.json(
+          { error: 'Tu correo no está en la lista de moderadores autorizados de esta sala.' },
+          { status: 403 }
+        );
       }
       if (!this.meta.tokens.modCode) {
         this.meta.tokens.modCode = generateModCode();
@@ -694,6 +747,74 @@ export class StreamRoom extends DurableObject<Env> {
         this.alerts.delete(id);
         await this.persistState();
         this.broadcast({ type: 'alert:removed', id }, ['admin']);
+        break;
+      }
+
+      // --- Manual Moderator Email Whitelist ---
+      case 'mods:add': {
+        if (att.role !== 'admin') return;
+        const email = String(msg.email ?? '').trim().toLowerCase();
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+        this.allowedMods.add(email);
+        await this.persistState();
+        this.broadcast({ type: 'mods:list', allowedMods: Array.from(this.allowedMods.values()) }, ['admin']);
+        break;
+      }
+
+      case 'mods:remove': {
+        if (att.role !== 'admin') return;
+        const email = String(msg.email ?? '').trim().toLowerCase();
+        if (!this.allowedMods.has(email)) return;
+        this.allowedMods.delete(email);
+        await this.persistState();
+        for (const sock of this.ctx.getWebSockets('mod')) {
+          const a = sock.deserializeAttachment() as WsAttachment | null;
+          if (a?.email?.toLowerCase() === email) {
+            try { sock.close(4003, 'Removed from moderator list'); } catch {}
+          }
+        }
+        this.broadcast({ type: 'mods:list', allowedMods: Array.from(this.allowedMods.values()) }, ['admin']);
+        this.broadcastPresence();
+        break;
+      }
+
+      // --- Low-Latency WebRTC P2P Preview Signaling ---
+      case 'rtc:stream_state': {
+        if (att.role !== 'admin') return;
+        this.previewActive = Boolean(msg.active);
+        this.broadcast({ type: 'rtc:stream_state', active: this.previewActive, hostId: att.clientId }, ['mod']);
+        break;
+      }
+
+      case 'rtc:request_offer': {
+        if (att.role !== 'mod') return;
+        this.broadcast({ type: 'rtc:request_offer', viewerId: att.clientId }, ['admin']);
+        break;
+      }
+
+      case 'rtc:offer': {
+        if (att.role !== 'admin') return;
+        const targetId = String(msg.targetId ?? '');
+        if (targetId) {
+          this.sendToClient(targetId, { type: 'rtc:offer', fromId: att.clientId, sdp: msg.sdp });
+        }
+        break;
+      }
+
+      case 'rtc:answer': {
+        if (att.role !== 'mod') return;
+        const targetId = String(msg.targetId ?? '');
+        if (targetId) {
+          this.sendToClient(targetId, { type: 'rtc:answer', fromId: att.clientId, sdp: msg.sdp });
+        }
+        break;
+      }
+
+      case 'rtc:ice': {
+        const targetId = String(msg.targetId ?? '');
+        if (targetId) {
+          this.sendToClient(targetId, { type: 'rtc:ice', fromId: att.clientId, candidate: msg.candidate });
+        }
         break;
       }
     }

@@ -55,6 +55,7 @@ export interface RoomMeta {
   roomId: string;
   title: string;
   ownerUserId?: string;
+  ownerEmail?: string;
   createdAt: number;
   tokens: RoomTokens;
 }
@@ -109,4 +110,5 @@ export interface WsAttachment {
   clientId: string;
   role: Role;
   name: string;
+  email?: string;
 }

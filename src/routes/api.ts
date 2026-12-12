@@ -38,12 +38,22 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
+    let ownerEmail: string | undefined;
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { email?: string } };
+        ownerEmail = uData.user?.email;
+      }
+    }
+
     const roomId = randomRoomId();
     const stub = getRoomStub(env, roomId);
     const res = await stub.fetch('https://room/init', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, title, ownerUserId: uid ?? undefined }),
+      body: JSON.stringify({ roomId, title, ownerUserId: uid ?? undefined, ownerEmail }),
     });
     const meta = (await res.json()) as RoomMeta;
 
@@ -116,19 +126,49 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     });
   }
 
-  // 3b. Mod join with Google session + 6-char access code: POST /api/rooms/:roomId/mod-join
+  // 3a. Check if signed-in user is in the room's mod whitelist: GET /api/rooms/:roomId/mod-access
+  const modAccessMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/mod-access$/i);
+  if (modAccessMatch && request.method === 'GET') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json({ allowed: false, authRequired: true }, { status: 401, headers: securityHeaders() });
+    }
+    const reg = getRegistryStub(env);
+    const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+    const uData = uRes.ok ? ((await uRes.json()) as { user?: { email?: string } }) : null;
+    const email = uData?.user?.email || '';
+
+    const stub = getRoomStub(env, modAccessMatch[1]);
+    const res = await stub.fetch('https://room/check-mod-email', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email }),
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 3b. Mod join with Google session + whitelist + 6-char access code: POST /api/rooms/:roomId/mod-join
   const modJoinMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/mod-join$/i);
   if (modJoinMatch && request.method === 'POST') {
     const uid = await getSessionUserId(request, env);
     if (!uid) {
       return Response.json({ error: 'Debes iniciar sesión con Google primero.' }, { status: 401, headers: securityHeaders() });
     }
+    const reg = getRegistryStub(env);
+    const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+    const uData = uRes.ok ? ((await uRes.json()) as { user?: { email?: string } }) : null;
+    const email = uData?.user?.email || '';
+    const body = (await request.json().catch(() => ({}))) as { code?: string };
+
     const roomId = modJoinMatch[1];
     const stub = getRoomStub(env, roomId);
     const res = await stub.fetch('https://room/verify-mod-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: await request.text(),
+      body: JSON.stringify({ code: body.code, email }),
     });
     return new Response(res.body, {
       status: res.status,

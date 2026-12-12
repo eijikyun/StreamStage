@@ -119,6 +119,18 @@
       </div>
     </section>
 
+    <!-- Gate 1b: Not in Streamer's Authorized Mod List -->
+    <section id="deniedGate" class="gate-wrap" style="display: none">
+      <div class="gate-card">
+        <h1>Acceso restringido</h1>
+        <p>
+          Tu correo (<b id="deniedEmail"></b>) no está en la lista de moderadores autorizados de
+          esta sala. Pídele al streamer que te agregue primero desde el panel Compartir.
+        </p>
+        <a class="btn" style="height: 38px; width: 100%" href="/">Volver al inicio</a>
+      </div>
+    </section>
+
     <!-- Gate 2: Streamer 6-char Access Code -->
     <section id="codeGate" class="gate-wrap" style="display: none">
       <form id="codeForm" class="gate-card">
@@ -198,10 +210,24 @@
       </div>
     </main>
 
+    <!-- Floating draggable low-latency stream preview for mods -->
+    <div id="modPreviewFloat" class="floating-preview" style="left: 50%; transform: translateX(-50%); top: 62px">
+      <div id="modPreviewBar" class="floating-preview-bar">
+        <span>Directo en vivo</span>
+        <div class="floating-preview-actions">
+          <button id="modPreviewSizeBtn" type="button">Mini</button>
+          <button id="modPreviewHideBtn" type="button">Ocultar</button>
+        </div>
+      </div>
+      <video id="modPreviewVideo" class="floating-preview-video" autoplay muted playsinline></video>
+    </div>
+
     <script type="module">
       import {
         InteractiveStage,
+        RTC_CONFIG,
         RoomSocket,
+        makePanelDraggable,
         sendTextMeme,
         showToast,
         uploadMedia,
@@ -225,7 +251,14 @@
         modUserLabel: document.getElementById('modUserLabel'),
         loginGate: document.getElementById('loginGate'),
         modGoogleLoginBtn: document.getElementById('modGoogleLoginBtn'),
+        deniedGate: document.getElementById('deniedGate'),
+        deniedEmail: document.getElementById('deniedEmail'),
         codeGate: document.getElementById('codeGate'),
+        modPreviewFloat: document.getElementById('modPreviewFloat'),
+        modPreviewBar: document.getElementById('modPreviewBar'),
+        modPreviewVideo: document.getElementById('modPreviewVideo'),
+        modPreviewSizeBtn: document.getElementById('modPreviewSizeBtn'),
+        modPreviewHideBtn: document.getElementById('modPreviewHideBtn'),
         codeForm: document.getElementById('codeForm'),
         codeInput: document.getElementById('codeInput'),
         codeSubmitBtn: document.getElementById('codeSubmitBtn'),
@@ -244,6 +277,52 @@
       let allowModsLive = false;
       let tray = new Map();
       let socket = null;
+      let rtcPc = null;
+
+      makePanelDraggable(els.modPreviewFloat, els.modPreviewBar);
+      els.modPreviewBar.addEventListener('pointerdown', () => {
+        els.modPreviewFloat.style.transform = 'none';
+      });
+      els.modPreviewSizeBtn.onclick = () => {
+        const isCompact = els.modPreviewFloat.classList.toggle('compact');
+        els.modPreviewSizeBtn.textContent = isCompact ? 'Normal' : 'Mini';
+      };
+      els.modPreviewHideBtn.onclick = () => {
+        els.modPreviewFloat.classList.remove('open');
+      };
+
+      function closeModRtc() {
+        if (rtcPc) {
+          rtcPc.close();
+          rtcPc = null;
+        }
+        els.modPreviewVideo.srcObject = null;
+        els.modPreviewFloat.classList.remove('open');
+      }
+
+      async function handleIncomingOffer(fromId, sdp) {
+        closeModRtc();
+        const pc = new RTCPeerConnection(RTC_CONFIG);
+        rtcPc = pc;
+
+        pc.ontrack = (e) => {
+          if (e.streams && e.streams[0]) {
+            els.modPreviewVideo.srcObject = e.streams[0];
+            els.modPreviewFloat.classList.add('open');
+          }
+        };
+
+        pc.onicecandidate = (e) => {
+          if (e.candidate) {
+            socket?.send({ type: 'rtc:ice', targetId: fromId, candidate: e.candidate });
+          }
+        };
+
+        await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        socket?.send({ type: 'rtc:answer', targetId: fromId, sdp: answer });
+      }
 
       function getSender() {
         return currentUser?.name || 'mod';
@@ -346,9 +425,19 @@
           roomId,
           token: modToken,
           name: getSender(),
+          email: currentUser?.email || '',
           onStatus: (st) => {
+            if (st === 'removed') {
+              sessionStorage.removeItem(`ss_mod_token_${roomId}`);
+              closeModRtc();
+              els.modWorkspace.style.display = 'none';
+              els.deniedEmail.textContent = currentUser?.email || '';
+              els.deniedGate.style.display = 'flex';
+              return;
+            }
             if (st === 'revoked') {
               sessionStorage.removeItem(`ss_mod_token_${roomId}`);
+              closeModRtc();
               els.modWorkspace.style.display = 'none';
               els.codeGate.style.display = 'flex';
               showToast('El streamer rotó el código. Pide el código nuevo.', 5000);
@@ -365,6 +454,26 @@
                 tray = new Map((msg.tray || []).map((i) => [i.id, i]));
                 stage.setItems(msg.stage || []);
                 applyModeUI();
+                if (msg.previewActive) {
+                  socket?.send({ type: 'rtc:request_offer' });
+                }
+                break;
+              case 'rtc:stream_state':
+                if (msg.active) {
+                  socket?.send({ type: 'rtc:request_offer' });
+                } else {
+                  closeModRtc();
+                }
+                break;
+              case 'rtc:offer':
+                if (msg.fromId && msg.sdp) {
+                  handleIncomingOffer(msg.fromId, msg.sdp).catch(() => {});
+                }
+                break;
+              case 'rtc:ice':
+                if (rtcPc && msg.candidate) {
+                  rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                }
                 break;
               case 'tray:added':
                 tray.set(msg.item.id, msg.item);
@@ -415,6 +524,15 @@
         if (currentUser.avatarUrl) {
           els.modAvatar.src = currentUser.avatarUrl;
           els.modAvatar.style.display = 'block';
+        }
+
+        // Strict whitelist check: if not added by streamer, never open code gate or board!
+        const accessRes = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/mod-access`);
+        const accessData = await accessRes.json().catch(() => ({ allowed: false }));
+        if (!accessRes.ok || !accessData.allowed) {
+          els.deniedEmail.textContent = currentUser.email || '';
+          els.deniedGate.style.display = 'flex';
+          return;
         }
 
         // If we already have a valid token in sessionStorage, verify it
