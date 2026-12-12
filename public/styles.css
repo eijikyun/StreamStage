@@ -627,21 +627,21 @@ button, input, select {
   width: 26px;
   height: 26px;
   border-radius: 6px;
-  background: rgba(255, 255, 255, 0.94);
+  background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
   display: grid;
   place-items: center;
   cursor: pointer;
   font-size: 13px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
 
 .tray-quick-send:hover {
   background: var(--ink);
   border-color: var(--ink);
-  color: #ffffff;
+  color: var(--ink-text);
 }
 
 .tray-footer {
@@ -783,7 +783,7 @@ button, input, select {
   left: 50%;
   transform: translateX(-50%) translateY(12px);
   background: var(--ink);
-  color: #ffffff;
+  color: var(--ink-text);
   padding: 8px 15px;
   border-radius: 999px;
   font-size: 12.5px;
@@ -792,7 +792,7 @@ button, input, select {
   pointer-events: none;
   transition: opacity 0.18s, transform 0.18s;
   z-index: 200;
-  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.18);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
 }
 
 .toast.show {
@@ -836,8 +836,9 @@ button, input, select {
 .floating-preview-bar {
   height: 30px;
   padding: 0 8px 0 10px;
-  background: var(--ink);
+  background: #141418;
   color: #ffffff;
+  border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
