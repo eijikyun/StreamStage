@@ -16,10 +16,15 @@
         font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
       }
 
+      /* Always a 16:9 stage, like the board in the studio, even if the OBS
+         browser source is another size (OBS defaults to 800x600) */
       #root {
-        position: relative;
-        width: 100vw;
-        height: 100vh;
+        position: absolute;
+        left: 50%;
+        top: 50%;
+        width: min(100vw, calc(100vh * 16 / 9));
+        aspect-ratio: 16 / 9;
+        transform: translate(-50%, -50%);
         overflow: hidden;
       }
 
