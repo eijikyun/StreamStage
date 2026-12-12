@@ -391,6 +391,7 @@
         // Only the owner's session may rotate links or see the OBS dock link
         for (const el of [els.regenObsBtn, els.regenModBtn]) el.style.display = canManage ? '' : 'none';
         els.dockSection.hidden = !canManage;
+        els.addModForm.style.display = canManage ? '' : 'none';
         updateShareInputs();
         return true;
       }
@@ -1037,7 +1038,8 @@
             showToast(`Moderador quitado: ${email}`);
           };
 
-          row.append(span, sel, rm);
+          // Only the owner's session can change who moderates (the OBS dock link can't)
+          row.append(span, ...(canManage ? [sel, rm] : []));
           els.allowedModsList.append(row);
         }
       }

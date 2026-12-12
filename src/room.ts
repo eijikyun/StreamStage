@@ -1207,7 +1207,7 @@ export class StreamRoom extends DurableObject<Env> {
       // --- Manual Moderator Permissions Whitelist ---
       case 'mods:add':
       case 'mods:set_level': {
-        if (att.role !== 'admin') return;
+        if (att.role !== 'admin' || (att.via !== 'owner' && att.via !== 'legacy')) return; // dock link can't grant access
         const email = String(msg.email ?? '').trim().toLowerCase();
         if (!isValidEmail(email)) return;
         const level = normalizeModLevel(msg.level);
@@ -1227,7 +1227,7 @@ export class StreamRoom extends DurableObject<Env> {
       }
 
       case 'mods:remove': {
-        if (att.role !== 'admin') return;
+        if (att.role !== 'admin' || (att.via !== 'owner' && att.via !== 'legacy')) return;
         const email = String(msg.email ?? '').trim().toLowerCase();
         if (!this.allowedMods.has(email)) return;
         this.allowedMods.delete(email);

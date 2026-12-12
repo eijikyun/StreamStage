@@ -58,7 +58,12 @@ export function parseCookies(request: Request): Record<string, string> {
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
     const v = part.slice(idx + 1).trim();
-    if (k) out[k] = decodeURIComponent(v);
+    if (!k) continue;
+    try {
+      out[k] = decodeURIComponent(v);
+    } catch {
+      // Malformed %-encoding (e.g. "%E0"): ignore this cookie instead of failing the whole request
+    }
   }
   return out;
 }

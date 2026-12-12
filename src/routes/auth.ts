@@ -130,9 +130,15 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     const profile = (await userInfoRes.json()) as {
       sub: string;
       email: string;
+      email_verified?: boolean;
       name?: string;
       picture?: string;
     };
+
+    // Plans (founder/VIP) and the moderator whitelist trust this email: require Google to have verified it
+    if (!profile.sub || !profile.email || profile.email_verified !== true) {
+      return Response.redirect(`${url.origin}/?notice=email_unverified`, 302);
+    }
 
     const reg = getRegistryStub(env);
     const upsertRes = await reg.fetch('https://registry/users/upsert-google', {
