@@ -92,6 +92,16 @@ export interface PresenceInfo {
   overlays: number;
 }
 
+export interface ScheduledAlert {
+  id: string;
+  title: string;
+  message: string;
+  accentColor: string;
+  durationSec: number;
+  triggerAt: number;
+  createdAt: number;
+}
+
 export interface WsAttachment {
   clientId: string;
   role: Role;

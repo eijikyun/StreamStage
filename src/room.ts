@@ -5,6 +5,7 @@ import type {
   Role,
   RoomMeta,
   RoomSettings,
+  ScheduledAlert,
   StageItem,
   TrayItem,
   WsAttachment,
@@ -31,6 +32,7 @@ export class StreamRoom extends DurableObject<Env> {
   private settings: RoomSettings = { ...DEFAULT_SETTINGS };
   private stage: Map<string, StageItem> = new Map();
   private tray: Map<string, TrayItem> = new Map();
+  private alerts: Map<string, ScheduledAlert> = new Map();
   private topZ = 1;
   private loaded = false;
 
@@ -49,17 +51,19 @@ export class StreamRoom extends DurableObject<Env> {
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    const [meta, settings, stageArr, trayArr, topZ] = await Promise.all([
+    const [meta, settings, stageArr, trayArr, alertsArr, topZ] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
       this.ctx.storage.get<StageItem[]>('stage'),
       this.ctx.storage.get<TrayItem[]>('tray'),
+      this.ctx.storage.get<ScheduledAlert[]>('alerts'),
       this.ctx.storage.get<number>('topZ'),
     ]);
     this.meta = meta ?? null;
     this.settings = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS };
     this.stage = new Map((stageArr ?? []).map((item) => [item.id, item]));
     this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
+    this.alerts = new Map((alertsArr ?? []).map((a) => [a.id, a]));
     this.topZ = topZ ?? 1;
     this.pruneExpired(false);
     this.loaded = true;
@@ -70,6 +74,7 @@ export class StreamRoom extends DurableObject<Env> {
       settings: this.settings,
       stage: Array.from(this.stage.values()),
       tray: Array.from(this.tray.values()),
+      alerts: Array.from(this.alerts.values()),
       topZ: this.topZ,
     });
   }
@@ -138,6 +143,11 @@ export class StreamRoom extends DurableObject<Env> {
         earliest = item.expiresAt;
       }
     }
+    for (const alert of this.alerts.values()) {
+      if (earliest === null || alert.triggerAt < earliest) {
+        earliest = alert.triggerAt;
+      }
+    }
     if (earliest !== null) {
       await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, earliest));
     }
@@ -145,7 +155,19 @@ export class StreamRoom extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     await this.ensureLoaded();
-    if (this.pruneExpired(true)) {
+    let changed = this.pruneExpired(true);
+
+    const now = Date.now();
+    for (const [id, alert] of this.alerts.entries()) {
+      if (alert.triggerAt <= now) {
+        this.alerts.delete(id);
+        changed = true;
+        this.broadcast({ type: 'alert:fired', alert });
+        this.broadcast({ type: 'alert:removed', id }, ['admin']);
+      }
+    }
+
+    if (changed) {
       await this.persistState();
     }
     await this.scheduleNextAlarm();
@@ -189,6 +211,7 @@ export class StreamRoom extends DurableObject<Env> {
           settings: this.settings,
           stage: Array.from(this.stage.values()),
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
+          alerts: role === 'admin' ? Array.from(this.alerts.values()) : [],
           presence: this.getPresence(),
         })
       );
@@ -573,6 +596,56 @@ export class StreamRoom extends DurableObject<Env> {
         this.settings.mutedAll = true;
         await this.persistState();
         this.broadcast({ type: 'room:panic', settings: this.settings });
+        break;
+      }
+
+      case 'alert:schedule': {
+        if (att.role !== 'admin') return;
+        const title = String(msg.title ?? '').trim().slice(0, 80);
+        const message = String(msg.message ?? '').trim().slice(0, 180);
+        if (!title) return;
+        const delaySec = clamp(Number(msg.delaySec ?? 60), 5, 86400);
+        const durationSec = clamp(Number(msg.durationSec ?? 8), 3, 30);
+        const accentColor = /^#[0-9a-f]{3,8}$/i.test(String(msg.accentColor ?? ''))
+          ? String(msg.accentColor)
+          : '#5b4bff';
+
+        const alert: ScheduledAlert = {
+          id: `alr-${crypto.randomUUID().slice(0, 8)}`,
+          title,
+          message,
+          accentColor,
+          durationSec,
+          triggerAt: Date.now() + delaySec * 1000,
+          createdAt: Date.now(),
+        };
+
+        this.alerts.set(alert.id, alert);
+        await this.persistState();
+        await this.scheduleNextAlarm();
+        this.broadcast({ type: 'alert:added', alert }, ['admin']);
+        break;
+      }
+
+      case 'alert:trigger_now': {
+        if (att.role !== 'admin') return;
+        const id = String(msg.id ?? '');
+        const alert = this.alerts.get(id);
+        if (!alert) return;
+        this.alerts.delete(id);
+        await this.persistState();
+        this.broadcast({ type: 'alert:fired', alert });
+        this.broadcast({ type: 'alert:removed', id }, ['admin']);
+        break;
+      }
+
+      case 'alert:cancel': {
+        if (att.role !== 'admin') return;
+        const id = String(msg.id ?? '');
+        if (!this.alerts.has(id)) return;
+        this.alerts.delete(id);
+        await this.persistState();
+        this.broadcast({ type: 'alert:removed', id }, ['admin']);
         break;
       }
     }

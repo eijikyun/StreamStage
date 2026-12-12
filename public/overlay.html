@@ -63,10 +63,56 @@
           scale: 1;
         }
       }
+
+      /* Broadcast scheduled alert toast */
+      #alertLayer {
+        position: fixed;
+        top: 36px;
+        left: 50%;
+        transform: translateX(-50%);
+        z-index: 9999;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        pointer-events: none;
+      }
+      .obs-alert {
+        min-width: 380px;
+        max-width: 680px;
+        background: rgba(17, 24, 39, 0.94);
+        color: #ffffff;
+        border-radius: 14px;
+        padding: 18px 24px;
+        border-left: 5px solid #5b4bff;
+        box-shadow: 0 18px 44px rgba(0, 0, 0, 0.35);
+        animation: alertSlideIn 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .obs-alert-title {
+        font-size: 24px;
+        font-weight: 800;
+        line-height: 1.2;
+      }
+      .obs-alert-msg {
+        margin-top: 6px;
+        font-size: 16px;
+        color: #cbd5e1;
+        line-height: 1.4;
+      }
+      @keyframes alertSlideIn {
+        from {
+          opacity: 0;
+          transform: translateY(-20px) scale(0.96);
+        }
+        to {
+          opacity: 1;
+          transform: translateY(0) scale(1);
+        }
+      }
     </style>
   </head>
   <body>
     <div id="root"></div>
+    <div id="alertLayer"></div>
 
     <script type="module">
       import { RoomSocket } from '/shared.js';
@@ -75,7 +121,35 @@
       const roomId = params.get('room');
       const token = params.get('token');
       const root = document.getElementById('root');
+      const alertLayer = document.getElementById('alertLayer');
       const nodes = new Map();
+
+      function showBroadcastAlert(alert) {
+        const card = document.createElement('div');
+        card.className = 'obs-alert';
+        card.style.borderLeftColor = alert.accentColor || '#5b4bff';
+
+        const title = document.createElement('div');
+        title.className = 'obs-alert-title';
+        title.textContent = alert.title || '';
+        card.appendChild(title);
+
+        if (alert.message) {
+          const msg = document.createElement('div');
+          msg.className = 'obs-alert-msg';
+          msg.textContent = alert.message;
+          card.appendChild(msg);
+        }
+
+        alertLayer.appendChild(card);
+        const ms = Math.max(3000, (alert.durationSec || 8) * 1000);
+        setTimeout(() => {
+          card.style.transition = 'opacity 0.25s, transform 0.25s';
+          card.style.opacity = '0';
+          card.style.transform = 'translateY(-12px)';
+          setTimeout(() => card.remove(), 260);
+        }, ms);
+      }
 
       function upsert(item) {
         let el = nodes.get(item.id);
@@ -174,8 +248,12 @@
                   for (const item of msg.stage) upsert(item);
                 }
                 break;
+              case 'alert:fired':
+                if (msg.alert) showBroadcastAlert(msg.alert);
+                break;
               case 'room:panic':
                 clearAll();
+                alertLayer.innerHTML = '';
                 break;
             }
           },
