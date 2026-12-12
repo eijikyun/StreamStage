@@ -315,19 +315,18 @@ button, input, select {
   min-height: 260px;
 }
 
-/* Gray off-screen backstage desk surrounding the live 16:9 frame */
+/* Proportional 16:9 gray backstage desk around the live 16:9 OBS frame */
 .stage-desk {
   position: relative;
   width: 100%;
-  flex: 1;
-  min-height: 260px;
+  max-width: calc((100vh - 148px) * (16 / 9));
+  aspect-ratio: 16 / 9;
   background: #e9ecf1;
   border: 1px solid var(--border);
   border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 5% 11%;
   overflow: hidden;
   user-select: none;
 }
@@ -335,7 +334,7 @@ button, input, select {
 .backstage-label {
   position: absolute;
   left: 12px;
-  top: 10px;
+  top: 8px;
   font-size: 11px;
   font-weight: 500;
   color: #64748b;
@@ -344,8 +343,7 @@ button, input, select {
 
 .stage-canvas {
   position: relative;
-  width: 100%;
-  max-width: calc((100vh - 250px) * (16 / 9));
+  width: 76%;
   aspect-ratio: 16 / 9;
   background-color: #ffffff;
   background-image: radial-gradient(#d1d5db 1px, transparent 1px);
