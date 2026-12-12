@@ -28,7 +28,9 @@ export const FOUNDER_EMAILS: readonly string[] = [
  * Manually designated VIP / Premium accounts (complimentary Pro access).
  * Add any friend or partner email here in lowercase.
  */
-export const VIP_PRO_EMAILS: readonly string[] = [];
+export const VIP_PRO_EMAILS: readonly string[] = [
+  'bday5286@gmail.com',
+];
 
 export function resolveDesignatedPlan(email: string, extraVipCsv?: string): PlanId | null {
   const normalized = email.trim().toLowerCase();

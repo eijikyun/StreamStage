@@ -140,9 +140,12 @@
         <input
           id="codeInput"
           class="input"
-          maxlength="10"
+          maxlength="7"
+          pattern="[A-Za-z0-9\-]{6,7}"
+          title="Solo letras y números (ej. K7P-49X)"
           placeholder="Ej. K7P-49X"
           autocomplete="off"
+          oninput="this.value = this.value.toUpperCase().replace(/[^A-Z0-9-]/g, '')"
           style="text-transform: uppercase; text-align: center; font-size: 18px; font-weight: 600; letter-spacing: 0.14em; height: 46px"
           required
         />

@@ -2,10 +2,15 @@ import { getPlanLimits, type PlanId } from '../config/plans';
 import { getSessionUserId } from '../security/session';
 import {
   ALLOWED_MIME,
+  normalizeModCode,
   randomRoomId,
+  sanitizeDisplayName,
   sanitizeHexColor,
+  sanitizePlainText,
+  sanitizeRoomTitle,
   securityHeaders,
   validateMediaKey,
+  verifyFileMagicBytes,
 } from '../security/validation';
 import { saveMediaObject, serveMediaObject } from '../storage/media-store';
 import type { Env, RoomMeta, TrayItem } from '../types';
@@ -27,7 +32,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
   // 1. Create room: POST /api/rooms
   if (pathname === '/api/rooms' && request.method === 'POST') {
     const body = (await request.json().catch(() => ({}))) as { title?: string };
-    const title = (body.title || 'Sala Principal').trim().slice(0, 60);
+    const title = sanitizeRoomTitle(body.title, 'Sala Principal');
     const uid = await getSessionUserId(request, env);
     const googleConfigured = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 
@@ -162,13 +167,17 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     const uData = uRes.ok ? ((await uRes.json()) as { user?: { email?: string } }) : null;
     const email = uData?.user?.email || '';
     const body = (await request.json().catch(() => ({}))) as { code?: string };
+    const cleanCode = normalizeModCode(body.code);
+    if (!cleanCode || cleanCode.length < 4) {
+      return Response.json({ error: 'Formato de código inválido' }, { status: 400, headers: securityHeaders() });
+    }
 
     const roomId = modJoinMatch[1];
     const stub = getRoomStub(env, roomId);
     const res = await stub.fetch('https://room/verify-mod-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: body.code, email }),
+      body: JSON.stringify({ code: cleanCode, email }),
     });
     return new Response(res.body, {
       status: res.status,
@@ -186,7 +195,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     }
 
     const token = String(form.get('token') ?? '');
-    const sender = String(form.get('sender') ?? 'mod').trim().slice(0, 32) || 'mod';
+    const sender = sanitizeDisplayName(form.get('sender'), 'mod');
     const autoSpawn = form.get('autoSpawn') === 'true';
     const aspectRatioRaw = Number(form.get('aspectRatio') ?? 0);
     const file = form.get('file') as unknown as File | string | null;
@@ -253,13 +262,21 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
+    const fileBuf = await file.arrayBuffer();
+    if (!verifyFileMagicBytes(fileBuf, file.type)) {
+      return Response.json(
+        { error: 'El contenido del archivo no coincide con un formato multimedia válido.' },
+        { status: 415 }
+      );
+    }
+
     const itemId = `itm-${crypto.randomUUID().slice(0, 10)}`;
     const storageKey = `rooms/${roomId}/${itemId}.${mimeInfo.ext}`;
     const saved = await saveMediaObject(env, stub, {
       roomId,
       key: storageKey,
       mimeType: file.type,
-      data: await file.arrayBuffer(),
+      data: fileBuf,
       sender,
       token,
     });
@@ -270,7 +287,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     const trayItem: TrayItem = {
       id: itemId,
       kind: mimeInfo.kind,
-      name: file.name.slice(0, 60) || `archivo.${mimeInfo.ext}`,
+      name: sanitizePlainText(file.name, 60) || `archivo.${mimeInfo.ext}`,
       sender,
       createdAt: Date.now(),
       url: `/api/media/${storageKey}`,
@@ -304,7 +321,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       fontSize?: number;
       autoSpawn?: boolean;
     };
-    const text = (body.text ?? '').trim().slice(0, 200);
+    const text = sanitizePlainText(body.text, 200);
     if (!text) {
       return Response.json({ error: 'Texto vacío' }, { status: 400 });
     }
@@ -313,7 +330,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       id: `txt-${crypto.randomUUID().slice(0, 10)}`,
       kind: 'text',
       name: text.slice(0, 36),
-      sender: (body.sender ?? 'mod').trim().slice(0, 32) || 'mod',
+      sender: sanitizeDisplayName(body.sender, 'mod'),
       createdAt: Date.now(),
       text,
       textColor: sanitizeHexColor(body.textColor, '#ffffff'),

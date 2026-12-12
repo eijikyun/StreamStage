@@ -17,15 +17,17 @@ function base64UrlDecode(str: string): Uint8Array {
   return bytes;
 }
 
-async function getSigningKey(env: Env): Promise<CryptoKey> {
-  const rawSecret = env.SESSION_SECRET || 'streamstage-dev-fallback-secret-change-in-prod';
+async function getSigningKey(env: Env): Promise<CryptoKey | null> {
+  const rawSecret = env.SESSION_SECRET;
+  if (!rawSecret || rawSecret.length < 16) return null;
   const enc = new TextEncoder().encode(rawSecret);
   return crypto.subtle.importKey('raw', enc, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
 export async function signSessionToken(payload: { uid: string; exp: number }, env: Env): Promise<string> {
-  const data = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
   const key = await getSigningKey(env);
+  if (!key) throw new Error('SESSION_SECRET not configured');
+  const data = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
   const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data)));
   return `${data}.${base64UrlEncode(sig)}`;
 }
@@ -36,6 +38,7 @@ export async function verifySessionToken(token: string, env: Env): Promise<{ uid
   const [data, sigStr] = parts;
   try {
     const key = await getSigningKey(env);
+    if (!key) return null;
     const sig = base64UrlDecode(sigStr);
     const ok = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(data));
     if (!ok) return null;

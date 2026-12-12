@@ -1,4 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
+import {
+  constantTimeEqual,
+  isValidEmail,
+  normalizeModCode,
+  sanitizeDisplayName,
+  sanitizeHexColor,
+  sanitizePlainText,
+  sanitizeRoomTitle,
+} from './security/validation';
 import type {
   Env,
   PresenceInfo,
@@ -43,6 +52,7 @@ export class StreamRoom extends DurableObject<Env> {
   private tray: Map<string, TrayItem> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
   private allowedMods: Set<string> = new Set();
+  private codeAttempts: Map<string, { count: number; resetAt: number }> = new Map();
   private previewActive = false;
   private topZ = 1;
   private loaded = false;
@@ -118,9 +128,9 @@ export class StreamRoom extends DurableObject<Env> {
 
   private resolveRole(token: string | null): Role | null {
     if (!token || !this.meta) return null;
-    if (token === this.meta.tokens.adminToken) return 'admin';
-    if (token === this.meta.tokens.modToken) return 'mod';
-    if (token === this.meta.tokens.overlayToken) return 'overlay';
+    if (constantTimeEqual(token, this.meta.tokens.adminToken)) return 'admin';
+    if (constantTimeEqual(token, this.meta.tokens.modToken)) return 'mod';
+    if (constantTimeEqual(token, this.meta.tokens.overlayToken)) return 'overlay';
     return null;
   }
 
@@ -221,9 +231,10 @@ export class StreamRoom extends DurableObject<Env> {
       if (!role) {
         return new Response('Invalid or expired room token', { status: 401 });
       }
-      const rawName = (url.searchParams.get('name') ?? '').trim().slice(0, 32);
-      const email = (url.searchParams.get('email') ?? '').trim().toLowerCase();
-      if (role === 'mod' && !this.isModEmailAllowed(email)) {
+      const rawName = sanitizeDisplayName(url.searchParams.get('name'), '');
+      // Strictly trust server-verified email injected from HttpOnly session cookie (anti-spoofing)
+      const verifiedEmail = (request.headers.get('X-Verified-Email') ?? '').trim().toLowerCase();
+      if (role === 'mod' && !this.isModEmailAllowed(verifiedEmail)) {
         return new Response('Moderator email not authorized', { status: 403 });
       }
       const name = rawName || (role === 'admin' ? 'Streamer' : role === 'mod' ? 'Mod' : 'OBS');
@@ -235,7 +246,7 @@ export class StreamRoom extends DurableObject<Env> {
         clientId: crypto.randomUUID(),
         role,
         name,
-        email: email || undefined,
+        email: verifiedEmail || undefined,
       };
 
       this.ctx.acceptWebSocket(server, [role]);
@@ -276,9 +287,9 @@ export class StreamRoom extends DurableObject<Env> {
       if (!this.meta) {
         this.meta = {
           roomId: body.roomId || `stage-${generateToken(4)}`,
-          title: (body.title || 'Mi Directo').trim().slice(0, 60),
+          title: sanitizeRoomTitle(body.title, 'Sala Principal'),
           ownerUserId: body.ownerUserId,
-          ownerEmail: body.ownerEmail?.trim().toLowerCase(),
+          ownerEmail: isValidEmail(body.ownerEmail) ? body.ownerEmail!.trim().toLowerCase() : undefined,
           createdAt: Date.now(),
           tokens: {
             adminToken: generateToken(24),
@@ -336,16 +347,30 @@ export class StreamRoom extends DurableObject<Env> {
           { status: 403 }
         );
       }
+
+      // Brute-force protection: max 5 failed attempts per 5 minutes per email
+      const attemptKey = (body.email || 'anon').toLowerCase();
+      const now = Date.now();
+      const rec = this.codeAttempts.get(attemptKey);
+      if (rec && rec.resetAt > now && rec.count >= 5) {
+        return Response.json(
+          { error: 'Demasiados intentos fallidos. Espera 5 minutos.' },
+          { status: 429 }
+        );
+      }
+
       if (!this.meta.tokens.modCode) {
         this.meta.tokens.modCode = generateModCode();
         await this.ctx.storage.put('meta', this.meta);
       }
-      const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
-      const inputCode = normalize(body.code ?? '');
-      const actualCode = normalize(this.meta.tokens.modCode);
-      if (!inputCode || inputCode !== actualCode) {
+      const inputCode = normalizeModCode(body.code);
+      const actualCode = normalizeModCode(this.meta.tokens.modCode);
+      if (!inputCode || !constantTimeEqual(inputCode, actualCode)) {
+        const nextCount = rec && rec.resetAt > now ? rec.count + 1 : 1;
+        this.codeAttempts.set(attemptKey, { count: nextCount, resetAt: now + 5 * 60 * 1000 });
         return Response.json({ error: 'Código de acceso incorrecto' }, { status: 401 });
       }
+      this.codeAttempts.delete(attemptKey);
       return Response.json({
         ok: true,
         roomId: this.meta.roomId,
@@ -612,7 +637,7 @@ export class StreamRoom extends DurableObject<Env> {
         if (typeof patch.volume === 'number') current.volume = clamp(patch.volume, 0, 1);
         if (typeof patch.muted === 'boolean') current.muted = patch.muted;
         if (typeof patch.loop === 'boolean') current.loop = patch.loop;
-        if (typeof patch.text === 'string') current.text = patch.text.slice(0, 200);
+        if (typeof patch.text === 'string') current.text = sanitizePlainText(patch.text, 200);
         if (patch.zIndex === -1) {
           this.topZ += 1;
           current.zIndex = this.topZ;
@@ -702,14 +727,12 @@ export class StreamRoom extends DurableObject<Env> {
 
       case 'alert:schedule': {
         if (att.role !== 'admin') return;
-        const title = String(msg.title ?? '').trim().slice(0, 80);
-        const message = String(msg.message ?? '').trim().slice(0, 180);
+        const title = sanitizePlainText(msg.title, 80);
+        const message = sanitizePlainText(msg.message, 180);
         if (!title) return;
         const delaySec = clamp(Number(msg.delaySec ?? 60), 5, 86400);
         const durationSec = clamp(Number(msg.durationSec ?? 8), 3, 30);
-        const accentColor = /^#[0-9a-f]{3,8}$/i.test(String(msg.accentColor ?? ''))
-          ? String(msg.accentColor)
-          : '#5b4bff';
+        const accentColor = sanitizeHexColor(String(msg.accentColor ?? ''), '#5b4bff');
 
         const alert: ScheduledAlert = {
           id: `alr-${crypto.randomUUID().slice(0, 8)}`,
@@ -754,7 +777,7 @@ export class StreamRoom extends DurableObject<Env> {
       case 'mods:add': {
         if (att.role !== 'admin') return;
         const email = String(msg.email ?? '').trim().toLowerCase();
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return;
+        if (!isValidEmail(email)) return;
         this.allowedMods.add(email);
         await this.persistState();
         this.broadcast({ type: 'mods:list', allowedMods: Array.from(this.allowedMods.values()) }, ['admin']);

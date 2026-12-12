@@ -1,8 +1,10 @@
 import { AccountRegistry } from './account-registry';
 import { StreamRoom } from './room';
 import { handleApiRequest } from './routes/api';
-import { handleAuthRequest } from './routes/auth';
+import { getRegistryStub, handleAuthRequest } from './routes/auth';
 import { handleBillingRequest } from './routes/billing';
+import { getSessionUserId } from './security/session';
+import { securityHeaders } from './security/validation';
 import type { Env } from './types';
 
 export { StreamRoom, AccountRegistry };
@@ -11,37 +13,56 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const { pathname } = url;
+    const isHttps = url.protocol === 'https:';
 
     // 1. Real-time WebSocket upgrade -> Durable Object room
-    const wsMatch = pathname.match(/^\/ws\/([a-z0-9-]+)$/i);
+    // Always resolve verified email server-side from the signed HttpOnly session cookie (anti-spoofing)
+    const wsMatch = pathname.match(/^\/ws\/([a-z0-9-]{4,32})$/i);
     if (wsMatch) {
       const roomId = wsMatch[1];
+      const headers = new Headers(request.headers);
+      headers.delete('X-Verified-Email');
+
+      const uid = await getSessionUserId(request, env);
+      if (uid) {
+        const reg = getRegistryStub(env);
+        const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+        if (uRes.ok) {
+          const uData = (await uRes.json()) as { user?: { email?: string } };
+          if (uData.user?.email) {
+            headers.set('X-Verified-Email', uData.user.email.toLowerCase());
+          }
+        }
+      }
+
       const id = env.STREAM_ROOM.idFromName(roomId);
-      return env.STREAM_ROOM.get(id).fetch(request);
+      const forwarded = new Request(request.url, { method: request.method, headers });
+      return env.STREAM_ROOM.get(id).fetch(forwarded);
     }
 
     // 2. Auth API routes (/api/auth/*)
     if (pathname.startsWith('/api/auth/')) {
       const authRes = await handleAuthRequest(request, env);
       if (authRes) return authRes;
-      return Response.json({ error: 'Not found' }, { status: 404 });
+      return Response.json({ error: 'Not found' }, { status: 404, headers: securityHeaders(isHttps) });
     }
 
     // 3. Billing API routes (/api/billing/*)
     if (pathname.startsWith('/api/billing/')) {
       const billRes = await handleBillingRequest(request, env);
       if (billRes) return billRes;
-      return Response.json({ error: 'Not found' }, { status: 404 });
+      return Response.json({ error: 'Not found' }, { status: 404, headers: securityHeaders(isHttps) });
     }
 
-    // 3. Modular HTTP API routes (/api/*)
+    // 4. Modular HTTP API routes (/api/*)
     if (pathname.startsWith('/api/')) {
       const apiRes = await handleApiRequest(request, env);
       if (apiRes) return apiRes;
-      return Response.json({ error: 'Not found' }, { status: 404 });
+      return Response.json({ error: 'Not found' }, { status: 404, headers: securityHeaders(isHttps) });
     }
 
-    // 4. Clean page routes -> static HTML assets
+    // 5. Clean page routes -> static HTML assets with hardened security headers
+    let assetRequest = request;
     if (
       pathname === '/dashboard' ||
       pathname === '/studio' ||
@@ -52,9 +73,18 @@ export default {
     ) {
       const rewritten = new URL(request.url);
       rewritten.pathname = `${pathname}.html`;
-      return env.ASSETS.fetch(new Request(rewritten.toString(), request));
+      assetRequest = new Request(rewritten.toString(), request);
     }
 
-    return env.ASSETS.fetch(request);
+    const assetRes = await env.ASSETS.fetch(assetRequest);
+    const outHeaders = new Headers(assetRes.headers);
+    for (const [k, v] of Object.entries(securityHeaders(isHttps))) {
+      if (!outHeaders.has(k)) outHeaders.set(k, v);
+    }
+    return new Response(assetRes.body, {
+      status: assetRes.status,
+      statusText: assetRes.statusText,
+      headers: outHeaders,
+    });
   },
 };
