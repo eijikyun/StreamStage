@@ -100,6 +100,9 @@
             <button id="tabTrayBtn" class="btn btn-primary btn-sm" type="button">
               Bandeja <span id="trayCount" style="opacity: 0.8; margin-left: 2px">0</span>
             </button>
+            <button id="tabQueueBtn" class="btn btn-ghost btn-sm" type="button">
+              Cola <span id="queueCount" style="opacity: 0.8; margin-left: 2px">0</span>
+            </button>
             <button id="tabAlertsBtn" class="btn btn-ghost btn-sm" type="button">
               Alertas <span id="alertCount" style="opacity: 0.7; margin-left: 2px">0</span>
             </button>
@@ -143,6 +146,13 @@
                 />
               </label>
             </div>
+          </div>
+        </div>
+
+        <!-- Approval Queue Panel (Cola de aprobación para modbeginner y GIFs de modmedium) -->
+        <div id="queuePanel" style="display: none; flex-direction: column; flex: 1; min-height: 0">
+          <div id="queueList" class="tray-list">
+            <div class="empty-state">No hay envíos pendientes por aprobar.</div>
           </div>
         </div>
 
@@ -197,11 +207,19 @@
         </div>
 
         <div>
-          <label class="field-label">Moderadores autorizados (solo estos correos pueden abrir el tablero)</label>
+          <label class="field-label">Permisos de moderadores (solo los correos de esta lista pueden entrar)</label>
           <form id="addModForm" class="copy-row">
             <input id="addModEmailInput" class="input" type="email" placeholder="correo_del_mod@gmail.com" required />
+            <select id="addModLevelSelect" class="input" style="width: 142px; flex-shrink: 0">
+              <option value="modbeginner">modbeginner</option>
+              <option value="modmedium">modmedium</option>
+              <option value="modexpert">modexpert</option>
+            </select>
             <button class="btn btn-primary" type="submit">Añadir</button>
           </form>
+          <div style="font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.45">
+            <b>modbeginner</b>: todo pasa por tu Cola. <b>modmedium</b>: fotos directo, GIFs a tu Cola, sin videos. <b>modexpert</b>: puede subir todo.
+          </div>
           <div id="allowedModsList" class="mod-chip-list"></div>
         </div>
 
@@ -271,6 +289,7 @@
       let tokens = null;
       let settings = { allowModsLive: false, mutedAll: false, defaultDurationSec: 0 };
       let tray = new Map();
+      let queue = new Map();
       let alerts = new Map();
       let allowedMods = [];
       let showCamGuide = false;
@@ -293,8 +312,12 @@
         trayCount: document.getElementById('trayCount'),
         clearTrayBtn: document.getElementById('clearTrayBtn'),
         tabTrayBtn: document.getElementById('tabTrayBtn'),
+        tabQueueBtn: document.getElementById('tabQueueBtn'),
         tabAlertsBtn: document.getElementById('tabAlertsBtn'),
         trayPanel: document.getElementById('trayPanel'),
+        queuePanel: document.getElementById('queuePanel'),
+        queueCount: document.getElementById('queueCount'),
+        queueList: document.getElementById('queueList'),
         alertsPanel: document.getElementById('alertsPanel'),
         alertCount: document.getElementById('alertCount'),
         alertForm: document.getElementById('alertForm'),
@@ -314,6 +337,7 @@
         modCodeInput: document.getElementById('modCodeInput'),
         addModForm: document.getElementById('addModForm'),
         addModEmailInput: document.getElementById('addModEmailInput'),
+        addModLevelSelect: document.getElementById('addModLevelSelect'),
         allowedModsList: document.getElementById('allowedModsList'),
         streamPreviewBtn: document.getElementById('streamPreviewBtn'),
         studioPreviewFloat: document.getElementById('studioPreviewFloat'),
@@ -546,12 +570,23 @@
                 applySettingsUI();
                 stage.setItems(msg.stage || []);
                 tray = new Map((msg.tray || []).map((i) => [i.id, i]));
+                queue = new Map((msg.queue || []).map((i) => [i.id, i]));
                 alerts = new Map((msg.alerts || []).map((a) => [a.id, a]));
                 allowedMods = msg.allowedMods || [];
                 renderTray();
+                renderQueue();
                 renderAlerts();
                 renderAllowedMods();
                 updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
+                break;
+              case 'queue:added':
+                queue.set(msg.item.id, msg.item);
+                renderQueue();
+                showToast(`Nuevo envío en Cola de @${msg.item.sender}`);
+                break;
+              case 'queue:removed':
+                queue.delete(msg.id);
+                renderQueue();
                 break;
               case 'mods:list':
                 allowedMods = msg.allowedMods || [];
@@ -748,18 +783,90 @@
       els.regenObsBtn.onclick = () => regenerate('overlayToken');
       els.regenModBtn.onclick = () => regenerate('modToken');
 
-      // --- Experimental Scheduled Alerts UI ---
+      // --- Sidebar Tabs (Bandeja / Cola / Alertas) ---
       function switchSidebarTab(tab) {
         const isTray = tab === 'tray';
+        const isQueue = tab === 'queue';
+        const isAlerts = tab === 'alerts';
         els.trayPanel.style.display = isTray ? 'flex' : 'none';
-        els.alertsPanel.style.display = isTray ? 'none' : 'flex';
+        els.queuePanel.style.display = isQueue ? 'flex' : 'none';
+        els.alertsPanel.style.display = isAlerts ? 'flex' : 'none';
         els.tabTrayBtn.className = isTray ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-        els.tabAlertsBtn.className = isTray ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm';
+        els.tabQueueBtn.className = isQueue ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
+        els.tabAlertsBtn.className = isAlerts ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
         els.clearTrayBtn.style.display = isTray && tray.size > 0 ? 'inline-flex' : 'none';
       }
 
       els.tabTrayBtn.onclick = () => switchSidebarTab('tray');
+      els.tabQueueBtn.onclick = () => switchSidebarTab('queue');
       els.tabAlertsBtn.onclick = () => switchSidebarTab('alerts');
+
+      function renderQueue() {
+        const list = Array.from(queue.values()).reverse();
+        els.queueCount.textContent = String(list.length);
+        els.queueList.innerHTML = '';
+
+        if (!list.length) {
+          els.queueList.innerHTML = '<div class="empty-state">No hay envíos pendientes por aprobar.</div>';
+          return;
+        }
+
+        for (const item of list) {
+          const card = document.createElement('div');
+          card.className = 'tray-card';
+          card.style.cursor = 'default';
+
+          const preview = document.createElement('div');
+          preview.className = 'tray-preview';
+          if (item.kind === 'image') {
+            const img = document.createElement('img');
+            img.src = item.url;
+            preview.appendChild(img);
+          } else if (item.kind === 'video') {
+            const vid = document.createElement('video');
+            vid.src = item.url;
+            vid.muted = true;
+            vid.controls = true;
+            preview.appendChild(vid);
+          } else if (item.kind === 'audio') {
+            preview.textContent = `Audio: ${item.name}`;
+          } else {
+            preview.textContent = item.text || item.name;
+          }
+
+          const meta = document.createElement('div');
+          meta.style.fontSize = '12px';
+          meta.style.color = 'var(--muted)';
+          meta.textContent = `@${item.sender} (${item.mimeType === 'image/gif' ? 'GIF' : item.kind.toUpperCase()})`;
+
+          const row = document.createElement('div');
+          row.style.display = 'flex';
+          row.style.gap = '6px';
+
+          const approveBtn = document.createElement('button');
+          approveBtn.type = 'button';
+          approveBtn.className = 'btn btn-primary btn-sm';
+          approveBtn.style.flex = '1';
+          approveBtn.textContent = 'Aprobar';
+          approveBtn.onclick = () => {
+            socket.send({ type: 'queue:approve', id: item.id, spawn: true });
+            showToast('Aprobado y colocado en el margen');
+          };
+
+          const rejectBtn = document.createElement('button');
+          rejectBtn.type = 'button';
+          rejectBtn.className = 'btn btn-danger-soft btn-sm';
+          rejectBtn.textContent = 'Rechazar';
+          rejectBtn.onclick = () => {
+            socket.send({ type: 'queue:reject', id: item.id });
+            showToast('Envío rechazado');
+          };
+
+          row.append(approveBtn, rejectBtn);
+          card.append(preview, meta, row);
+          els.queueList.append(card);
+        }
+      }
 
       function formatCountdown(ms) {
         const sec = Math.max(0, Math.ceil(ms / 1000));
@@ -841,7 +948,7 @@
         }
       }, 1000);
 
-      // --- Manual Moderator Whitelist ---
+      // --- Manual Moderator Permissions Whitelist ---
       function renderAllowedMods() {
         els.allowedModsList.innerHTML = '';
         if (!allowedMods.length) {
@@ -849,11 +956,38 @@
             '<div style="font-size:12px;color:var(--muted);padding:6px 2px">Aún no has agregado moderadores. Solo los correos de esta lista podrán entrar.</div>';
           return;
         }
-        for (const email of allowedMods) {
+        for (const entry of allowedMods) {
+          const email = typeof entry === 'string' ? entry : entry.email;
+          const level = typeof entry === 'string' ? 'modbeginner' : entry.level;
+
           const row = document.createElement('div');
           row.className = 'mod-chip-row';
+          row.style.gap = '8px';
+
           const span = document.createElement('span');
+          span.style.overflow = 'hidden';
+          span.style.textOverflow = 'ellipsis';
+          span.style.flex = '1';
           span.textContent = email;
+
+          const sel = document.createElement('select');
+          sel.className = 'input';
+          sel.style.width = '126px';
+          sel.style.height = '26px';
+          sel.style.fontSize = '11.5px';
+          sel.style.padding = '0 6px';
+          for (const optVal of ['modbeginner', 'modmedium', 'modexpert']) {
+            const opt = document.createElement('option');
+            opt.value = optVal;
+            opt.textContent = optVal;
+            if (optVal === level) opt.selected = true;
+            sel.appendChild(opt);
+          }
+          sel.onchange = () => {
+            socket.send({ type: 'mods:set_level', email, level: sel.value });
+            showToast(`Permiso de ${email} cambiado a ${sel.value}`);
+          };
+
           const rm = document.createElement('button');
           rm.type = 'button';
           rm.className = 'btn btn-ghost btn-sm';
@@ -862,7 +996,8 @@
             socket.send({ type: 'mods:remove', email });
             showToast(`Moderador quitado: ${email}`);
           };
-          row.append(span, rm);
+
+          row.append(span, sel, rm);
           els.allowedModsList.append(row);
         }
       }
@@ -870,10 +1005,11 @@
       els.addModForm.addEventListener('submit', (e) => {
         e.preventDefault();
         const email = els.addModEmailInput.value.trim().toLowerCase();
+        const level = els.addModLevelSelect.value;
         if (!email) return;
-        socket.send({ type: 'mods:add', email });
+        socket.send({ type: 'mods:add', email, level });
         els.addModEmailInput.value = '';
-        showToast(`Moderador autorizado: ${email}`);
+        showToast(`Moderador autorizado (${level}): ${email}`);
       });
 
       // --- Draggable Low-Latency WebRTC Preview (480p @ 15fps) ---

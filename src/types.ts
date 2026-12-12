@@ -36,7 +36,13 @@ export interface UserRoomSummary {
 }
 
 export type Role = 'admin' | 'mod' | 'overlay';
+export type ModLevel = 'modbeginner' | 'modmedium' | 'modexpert';
 export type MediaKind = 'image' | 'video' | 'audio' | 'text';
+
+export interface ModEntry {
+  email: string;
+  level: ModLevel;
+}
 
 export interface RoomTokens {
   adminToken: string;
@@ -111,4 +117,5 @@ export interface WsAttachment {
   role: Role;
   name: string;
   email?: string;
+  modLevel?: ModLevel;
 }

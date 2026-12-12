@@ -101,6 +101,7 @@
       <div class="topbar-right">
         <button id="themeToggleBtn" class="btn btn-ghost btn-icon btn-sm" type="button"></button>
         <button id="showPreviewBtn" class="btn btn-sm" type="button" style="display: none">Ver directo</button>
+        <span id="roleBadge" style="font-size: 12px; font-weight: 600; color: var(--accent); display: none"></span>
         <span id="modeText" style="font-size: 12.5px; color: var(--muted); display: none">Modo bandeja</span>
         <img id="modAvatar" class="avatar" alt="" style="display: none" />
         <button id="modNameBtn" class="editable-name-btn" type="button" title="Cambiar tu nombre">
@@ -184,7 +185,7 @@
             <div style="font-weight: 500; font-size: 14px; color: var(--text)">
               Arrastra un archivo, haz clic o pulsa Ctrl+V
             </div>
-            <div style="font-size: 12.5px; color: var(--muted); margin-top: 6px">
+            <div id="permHint" style="font-size: 12.5px; color: var(--muted); margin-top: 6px">
               Imágenes, GIFs, videos y audios (compresión automática antes de subir)
             </div>
             <input
@@ -259,6 +260,8 @@
         wsStatus: document.getElementById('wsStatus'),
         wsStatusText: document.getElementById('wsStatusText'),
         modeText: document.getElementById('modeText'),
+        roleBadge: document.getElementById('roleBadge'),
+        permHint: document.getElementById('permHint'),
         modAvatar: document.getElementById('modAvatar'),
         modUserLabel: document.getElementById('modUserLabel'),
         modNameBtn: document.getElementById('modNameBtn'),
@@ -288,6 +291,7 @@
       };
 
       let currentUser = null;
+      let modLevel = 'modbeginner';
       let allowModsLive = false;
       let tray = new Map();
       let socket = null;
@@ -367,11 +371,22 @@
       });
 
       function applyModeUI() {
-        els.liveStagePanel.style.display = allowModsLive ? 'flex' : 'none';
-        stage.setCanEdit(allowModsLive);
+        const canMoveLive = allowModsLive && modLevel !== 'modbeginner';
+        els.liveStagePanel.style.display = canMoveLive ? 'flex' : 'none';
+        stage.setCanEdit(canMoveLive);
+        els.roleBadge.style.display = 'inline';
+        els.roleBadge.textContent = modLevel;
         els.modeText.style.display = 'inline';
-        els.modeText.textContent = allowModsLive ? 'Mods en vivo activo' : 'Modo bandeja';
-        els.modeText.style.color = allowModsLive ? 'var(--emerald)' : 'var(--muted)';
+        els.modeText.textContent = canMoveLive ? 'Mods en vivo activo' : 'Modo bandeja';
+        els.modeText.style.color = canMoveLive ? 'var(--emerald)' : 'var(--muted)';
+
+        if (modLevel === 'modbeginner') {
+          els.permHint.textContent = 'Permiso modbeginner: todos tus envíos pasan primero por la cola de aprobación del streamer.';
+        } else if (modLevel === 'modmedium') {
+          els.permHint.textContent = 'Permiso modmedium: puedes subir fotos directo; los GIFs pasan por la cola de aprobación (sin videos).';
+        } else {
+          els.permHint.textContent = 'Permiso modexpert: acceso completo para imágenes, GIFs, videos y audios.';
+        }
         renderTray();
       }
 
@@ -435,8 +450,12 @@
         if (!modToken) return;
         try {
           showToast('Procesando archivo...');
-          await uploadMedia({ roomId, token: modToken, file, sender: getSender(), autoSpawn: allowModsLive });
-          showToast(allowModsLive ? 'Colocado en margen fuera de cámara' : 'Enviado a la bandeja');
+          const res = await uploadMedia({ roomId, token: modToken, file, sender: getSender(), autoSpawn: allowModsLive && modLevel !== 'modbeginner' });
+          if (res.queued) {
+            showToast('Enviado a la cola de aprobación del streamer', 3200);
+          } else {
+            showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Enviado a la bandeja');
+          }
         } catch (err) {
           showToast(err.message, 3500);
         }
@@ -479,6 +498,7 @@
             switch (msg.type) {
               case 'sync':
                 els.roomTitle.textContent = msg.title || 'Moderación';
+                modLevel = msg.modLevel || 'modbeginner';
                 allowModsLive = Boolean(msg.settings?.allowModsLive);
                 tray = new Map((msg.tray || []).map((i) => [i.id, i]));
                 stage.setItems(msg.stage || []);
@@ -486,6 +506,11 @@
                 if (msg.previewActive) {
                   socket?.send({ type: 'rtc:request_offer' });
                 }
+                break;
+              case 'mod:level':
+                modLevel = msg.modLevel || 'modbeginner';
+                applyModeUI();
+                showToast(`Tu permiso cambió a ${modLevel}`);
                 break;
               case 'rtc:stream_state':
                 if (msg.active) {
@@ -657,16 +682,20 @@
         if (!text) return;
         els.textInput.value = '';
         try {
-          await sendTextMeme({
+          const res = await sendTextMeme({
             roomId,
             token: modToken,
             text,
             sender: getSender(),
             textColor: '#ffffff',
             bgColor: '#111827',
-            autoSpawn: allowModsLive,
+            autoSpawn: allowModsLive && modLevel !== 'modbeginner',
           });
-          showToast(allowModsLive ? 'Colocado en margen fuera de cámara' : 'Texto enviado a la bandeja');
+          if (res.queued) {
+            showToast('Texto enviado a la cola de aprobación', 3000);
+          } else {
+            showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Texto enviado a la bandeja');
+          }
         } catch (err) {
           showToast(err.message);
         }

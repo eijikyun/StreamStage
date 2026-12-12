@@ -227,9 +227,20 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
+    // Resolve caller's verified Google email for mod role permission checks
+    let callerEmail: string | undefined;
+    const uid = await getSessionUserId(request, env);
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { email?: string; plan?: PlanId } };
+        callerEmail = uData.user?.email;
+      }
+    }
+
     // Resolve ROOM OWNER's plan first (so mods inherit the streamer's Pro/Founder plan!)
     let effectivePlan: PlanId = 'free';
-    const uid = await getSessionUserId(request, env);
     const planOwnerId = verifyData.ownerUserId || uid;
     if (planOwnerId) {
       const reg = getRegistryStub(env);
@@ -299,7 +310,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     const trayRes = await stub.fetch('https://room/tray', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token, item: trayItem, autoSpawn }),
+      body: JSON.stringify({ token, email: callerEmail, item: trayItem, autoSpawn }),
     });
 
     return new Response(trayRes.body, {
@@ -338,12 +349,24 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       fontSize: typeof body.fontSize === 'number' ? Math.min(96, Math.max(18, body.fontSize)) : 42,
     };
 
+    let callerEmail: string | undefined;
+    const uid = await getSessionUserId(request, env);
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { email?: string } };
+        callerEmail = uData.user?.email;
+      }
+    }
+
     const stub = getRoomStub(env, roomId);
     const trayRes = await stub.fetch('https://room/tray', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         token: body.token,
+        email: callerEmail,
         item: trayItem,
         autoSpawn: Boolean(body.autoSpawn),
       }),

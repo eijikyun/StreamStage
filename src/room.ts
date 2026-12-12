@@ -10,6 +10,8 @@ import {
 } from './security/validation';
 import type {
   Env,
+  ModEntry,
+  ModLevel,
   PresenceInfo,
   Role,
   RoomMeta,
@@ -19,6 +21,11 @@ import type {
   TrayItem,
   WsAttachment,
 } from './types';
+
+function normalizeModLevel(raw: unknown): ModLevel {
+  if (raw === 'modbeginner' || raw === 'modmedium' || raw === 'modexpert') return raw;
+  return 'modbeginner';
+}
 
 function generateToken(bytes = 24): string {
   const arr = new Uint8Array(bytes);
@@ -50,8 +57,9 @@ export class StreamRoom extends DurableObject<Env> {
   private settings: RoomSettings = { ...DEFAULT_SETTINGS };
   private stage: Map<string, StageItem> = new Map();
   private tray: Map<string, TrayItem> = new Map();
+  private approvalQueue: Map<string, TrayItem> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
-  private allowedMods: Set<string> = new Set();
+  private allowedMods: Map<string, ModLevel> = new Map();
   private codeAttempts: Map<string, { count: number; resetAt: number }> = new Map();
   private previewActive = false;
   private topZ = 1;
@@ -72,24 +80,45 @@ export class StreamRoom extends DurableObject<Env> {
 
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) return;
-    const [meta, settings, stageArr, trayArr, alertsArr, allowedModsArr, topZ] = await Promise.all([
+    const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
       this.ctx.storage.get<StageItem[]>('stage'),
       this.ctx.storage.get<TrayItem[]>('tray'),
+      this.ctx.storage.get<TrayItem[]>('approvalQueue'),
       this.ctx.storage.get<ScheduledAlert[]>('alerts'),
-      this.ctx.storage.get<string[]>('allowedMods'),
+      this.ctx.storage.get<Array<string | ModEntry>>('allowedMods'),
       this.ctx.storage.get<number>('topZ'),
     ]);
     this.meta = meta ?? null;
     this.settings = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS };
     this.stage = new Map((stageArr ?? []).map((item) => [item.id, item]));
     this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
+    this.approvalQueue = new Map((queueArr ?? []).map((item) => [item.id, item]));
     this.alerts = new Map((alertsArr ?? []).map((a) => [a.id, a]));
-    this.allowedMods = new Set((allowedModsArr ?? []).map((e) => e.toLowerCase()));
+    this.allowedMods = new Map();
+    for (const entry of allowedModsRaw ?? []) {
+      if (typeof entry === 'string') {
+        this.allowedMods.set(entry.toLowerCase(), 'modbeginner');
+      } else if (entry && typeof entry.email === 'string') {
+        this.allowedMods.set(entry.email.toLowerCase(), normalizeModLevel(entry.level));
+      }
+    }
     this.topZ = topZ ?? 1;
     this.pruneExpired(false);
     this.loaded = true;
+  }
+
+  private getAllowedModsList(): ModEntry[] {
+    return Array.from(this.allowedMods.entries()).map(([email, level]) => ({ email, level }));
+  }
+
+  private getModLevel(email?: string | null): ModLevel | null {
+    if (!email) return null;
+    const norm = email.trim().toLowerCase();
+    if (!norm) return null;
+    if (this.meta?.ownerEmail && this.meta.ownerEmail.toLowerCase() === norm) return 'modexpert';
+    return this.allowedMods.get(norm) ?? null;
   }
 
   private async persistState(): Promise<void> {
@@ -97,18 +126,15 @@ export class StreamRoom extends DurableObject<Env> {
       settings: this.settings,
       stage: Array.from(this.stage.values()),
       tray: Array.from(this.tray.values()),
+      approvalQueue: Array.from(this.approvalQueue.values()),
       alerts: Array.from(this.alerts.values()),
-      allowedMods: Array.from(this.allowedMods.values()),
+      allowedMods: this.getAllowedModsList(),
       topZ: this.topZ,
     });
   }
 
   private isModEmailAllowed(email?: string | null): boolean {
-    if (!email) return false;
-    const norm = email.trim().toLowerCase();
-    if (!norm) return false;
-    if (this.meta?.ownerEmail && this.meta.ownerEmail.toLowerCase() === norm) return true;
-    return this.allowedMods.has(norm);
+    return this.getModLevel(email) !== null;
   }
 
   private sendToClient(clientId: string, payload: unknown): void {
@@ -234,7 +260,8 @@ export class StreamRoom extends DurableObject<Env> {
       const rawName = sanitizeDisplayName(url.searchParams.get('name'), '');
       // Strictly trust server-verified email injected from HttpOnly session cookie (anti-spoofing)
       const verifiedEmail = (request.headers.get('X-Verified-Email') ?? '').trim().toLowerCase();
-      if (role === 'mod' && !this.isModEmailAllowed(verifiedEmail)) {
+      const modLevel = role === 'mod' ? this.getModLevel(verifiedEmail) : role === 'admin' ? 'modexpert' : undefined;
+      if (role === 'mod' && !modLevel) {
         return new Response('Moderator email not authorized', { status: 403 });
       }
       const name = rawName || (role === 'admin' ? 'Streamer' : role === 'mod' ? 'Mod' : 'OBS');
@@ -247,6 +274,7 @@ export class StreamRoom extends DurableObject<Env> {
         role,
         name,
         email: verifiedEmail || undefined,
+        modLevel: modLevel ?? undefined,
       };
 
       this.ctx.acceptWebSocket(server, [role]);
@@ -260,13 +288,15 @@ export class StreamRoom extends DurableObject<Env> {
           type: 'sync',
           clientId: attachment.clientId,
           role,
+          modLevel: attachment.modLevel,
           roomId: this.meta!.roomId,
           title: this.meta!.title,
           settings: this.settings,
           stage: Array.from(this.stage.values()),
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
+          queue: role === 'admin' ? Array.from(this.approvalQueue.values()) : [],
           alerts: role === 'admin' ? Array.from(this.alerts.values()) : [],
-          allowedMods: role === 'admin' ? Array.from(this.allowedMods.values()) : [],
+          allowedMods: role === 'admin' ? this.getAllowedModsList() : [],
           previewActive: this.previewActive,
           presence: this.getPresence(),
         })
@@ -415,6 +445,7 @@ export class StreamRoom extends DurableObject<Env> {
     if (url.pathname === '/tray' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         token?: string;
+        email?: string;
         item?: TrayItem;
         autoSpawn?: boolean;
       };
@@ -424,6 +455,38 @@ export class StreamRoom extends DurableObject<Env> {
       }
       if (!body.item) {
         return Response.json({ error: 'Missing item' }, { status: 400 });
+      }
+
+      const modLevel: ModLevel | null = role === 'admin' ? 'modexpert' : this.getModLevel(body.email);
+      if (role === 'mod' && !modLevel) {
+        return Response.json({ error: 'No estás autorizado como moderador de esta sala.' }, { status: 403 });
+      }
+
+      const isGif = body.item.mimeType === 'image/gif' || Boolean(body.item.url?.toLowerCase().endsWith('.gif'));
+
+      // Role permission enforcement:
+      // - modexpert: can upload everything directly
+      // - modmedium: photos/text direct, GIFs MUST go to approval queue, videos/audio forbidden
+      // - modbeginner: everything MUST go to approval queue first
+      if (modLevel === 'modmedium' && (body.item.kind === 'video' || body.item.kind === 'audio')) {
+        return Response.json(
+          { error: 'Tu permiso (modmedium) no permite subir videos ni audios.' },
+          { status: 403 }
+        );
+      }
+
+      const requiresApproval =
+        modLevel === 'modbeginner' || (modLevel === 'modmedium' && isGif);
+
+      if (requiresApproval) {
+        if (this.approvalQueue.size >= 40) {
+          const oldestKey = this.approvalQueue.keys().next().value;
+          if (oldestKey) this.approvalQueue.delete(oldestKey);
+        }
+        this.approvalQueue.set(body.item.id, body.item);
+        await this.persistState();
+        this.broadcast({ type: 'queue:added', item: body.item }, ['admin']);
+        return Response.json({ ok: true, queued: true, item: body.item });
       }
 
       // Limit tray size to 60 items to keep storage snappy
@@ -449,7 +512,7 @@ export class StreamRoom extends DurableObject<Env> {
         this.broadcast({ type: 'stage:added', item: spawned });
       }
 
-      return Response.json({ ok: true, item: body.item, spawned });
+      return Response.json({ ok: true, queued: false, item: body.item, spawned });
     }
 
     // Store media blob directly in SQLite (used when R2 is not enabled — 100% $0 free tier)
@@ -601,7 +664,9 @@ export class StreamRoom extends DurableObject<Env> {
     const att = ws.deserializeAttachment() as WsAttachment | null;
     if (!att || att.role === 'overlay') return;
 
-    const canEditStage = att.role === 'admin' || (att.role === 'mod' && this.settings.allowModsLive);
+    const canEditStage =
+      att.role === 'admin' ||
+      (att.role === 'mod' && this.settings.allowModsLive && att.modLevel !== 'modbeginner');
 
     switch (msg.type) {
       case 'stage:spawn': {
@@ -773,14 +838,60 @@ export class StreamRoom extends DurableObject<Env> {
         break;
       }
 
-      // --- Manual Moderator Email Whitelist ---
-      case 'mods:add': {
+      // --- Approval Queue Actions (Streamer only) ---
+      case 'queue:approve': {
+        if (att.role !== 'admin') return;
+        const id = String(msg.id ?? '');
+        const item = this.approvalQueue.get(id);
+        if (!item) return;
+        this.approvalQueue.delete(id);
+        this.tray.set(item.id, item);
+
+        let spawned: StageItem | null = null;
+        if (msg.spawn !== false) {
+          spawned = this.createStageItemFromTray(item, -14, 24);
+          this.stage.set(spawned.id, spawned);
+          await this.scheduleNextAlarm();
+        }
+
+        await this.persistState();
+        this.broadcast({ type: 'queue:removed', id }, ['admin']);
+        this.broadcast({ type: 'tray:added', item }, ['admin', 'mod']);
+        if (spawned) {
+          this.broadcast({ type: 'stage:added', item: spawned });
+        }
+        break;
+      }
+
+      case 'queue:reject': {
+        if (att.role !== 'admin') return;
+        const id = String(msg.id ?? '');
+        if (!this.approvalQueue.has(id)) return;
+        this.approvalQueue.delete(id);
+        await this.persistState();
+        this.broadcast({ type: 'queue:removed', id }, ['admin']);
+        break;
+      }
+
+      // --- Manual Moderator Permissions Whitelist ---
+      case 'mods:add':
+      case 'mods:set_level': {
         if (att.role !== 'admin') return;
         const email = String(msg.email ?? '').trim().toLowerCase();
         if (!isValidEmail(email)) return;
-        this.allowedMods.add(email);
+        const level = normalizeModLevel(msg.level);
+        this.allowedMods.set(email, level);
         await this.persistState();
-        this.broadcast({ type: 'mods:list', allowedMods: Array.from(this.allowedMods.values()) }, ['admin']);
+        // Update live connected sockets for that mod immediately
+        for (const sock of this.ctx.getWebSockets('mod')) {
+          const a = sock.deserializeAttachment() as WsAttachment | null;
+          if (a?.email?.toLowerCase() === email) {
+            a.modLevel = level;
+            sock.serializeAttachment(a);
+            try { sock.send(JSON.stringify({ type: 'mod:level', modLevel: level })); } catch {}
+          }
+        }
+        this.broadcast({ type: 'mods:list', allowedMods: this.getAllowedModsList() }, ['admin']);
         break;
       }
 
@@ -796,7 +907,7 @@ export class StreamRoom extends DurableObject<Env> {
             try { sock.close(4003, 'Removed from moderator list'); } catch {}
           }
         }
-        this.broadcast({ type: 'mods:list', allowedMods: Array.from(this.allowedMods.values()) }, ['admin']);
+        this.broadcast({ type: 'mods:list', allowedMods: this.getAllowedModsList() }, ['admin']);
         this.broadcastPresence();
         break;
       }
