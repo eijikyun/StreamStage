@@ -8,6 +8,8 @@ import {
   sendTextMeme,
   showToast,
   uploadMedia,
+  modLevelBadge,
+  modLevelInfo,
 } from '/shared.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
@@ -145,19 +147,14 @@ function applyModeUI() {
   const canMoveLive = allowModsLive && modLevel !== 'modbeginner';
   els.liveStagePanel.style.display = canMoveLive ? 'flex' : 'none';
   stage.setCanEdit(canMoveLive);
-  els.roleBadge.style.display = 'inline';
-  els.roleBadge.textContent = modLevel;
+  els.roleBadge.style.display = 'inline-flex';
+  els.roleBadge.replaceChildren(modLevelBadge(modLevel));
   els.modeText.style.display = 'inline';
   els.modeText.textContent = canMoveLive ? 'Mods en vivo activo' : 'Modo bandeja';
   els.modeText.style.color = canMoveLive ? 'var(--emerald)' : 'var(--muted)';
 
-  if (modLevel === 'modbeginner') {
-    els.permHint.textContent = 'Permiso modbeginner: todos tus envíos pasan primero por la cola de aprobación del streamer.';
-  } else if (modLevel === 'modmedium') {
-    els.permHint.textContent = 'Permiso modmedium: puedes subir fotos directo; los GIFs pasan por la cola de aprobación (sin videos).';
-  } else {
-    els.permHint.textContent = 'Permiso modexpert: acceso completo para imágenes, GIFs, videos y audios.';
-  }
+  const info = modLevelInfo(modLevel);
+  els.permHint.textContent = `${info.label}: ${info.hint}`;
   renderTray();
 }
 
@@ -288,7 +285,7 @@ function startModSession(token) {
         case 'mod:level':
           modLevel = msg.modLevel || 'modbeginner';
           applyModeUI();
-          showToast(`Tu permiso cambió a ${modLevel}`);
+          showToast(`El streamer cambió tu permiso a ${modLevelInfo(modLevel).label}`);
           break;
         case 'rtc:stream_state':
           if (msg.active) {

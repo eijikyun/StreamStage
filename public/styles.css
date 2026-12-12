@@ -946,3 +946,65 @@ button, input, select {
   background: var(--surface-subtle);
   border-color: var(--border);
 }
+
+/* Mod permission level: icon + name */
+.mod-level-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+/* Keep the top bar on one line: long user names shrink before the room name does */
+.topbar-right > * {
+  flex-shrink: 0;
+}
+.topbar-right .editable-name-btn {
+  flex-shrink: 1;
+  min-width: 0;
+}
+.editable-name-btn > span:first-child {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.room-name {
+  min-width: 2.5em;
+}
+.topbar-left {
+  overflow: hidden;
+}
+.topbar-left .status-inline {
+  flex-shrink: 0;
+}
+@media (max-width: 900px) {
+  .editable-name-btn > span:first-child {
+    max-width: 110px;
+  }
+  /* Narrow screens: the logo alone is enough, the room and status need the room */
+  .topbar-left .brand span {
+    display: none;
+  }
+}
+
+.mod-levels-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.mod-levels-legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mod-levels-legend-item .mod-level-badge {
+  font-size: 11.5px;
+  min-width: 96px;
+}

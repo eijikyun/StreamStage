@@ -1,4 +1,4 @@
-import { initThemeToggle, promptRenameUser, showToast } from '/shared.js';
+import { initThemeToggle, modLevelBadge, promptRenameUser, showToast } from '/shared.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
 
@@ -60,8 +60,6 @@ async function loadDashboard() {
   renderModRooms(data.modRooms || []);
 }
 
-const MOD_LEVEL_LABELS = { modbeginner: 'Mod básico', modmedium: 'Mod medio', modexpert: 'Mod experto' };
-
 function renderModRooms(modRooms) {
   els.modRoomsSection.style.display = modRooms.length ? 'block' : 'none';
   els.modRoomsList.innerHTML = '';
@@ -78,7 +76,14 @@ function renderModRooms(modRooms) {
     const sub = document.createElement('div');
     sub.style.fontSize = '12px';
     sub.style.color = 'var(--muted)';
-    sub.textContent = `Te agregó ${r.ownerName} · ${MOD_LEVEL_LABELS[r.level] || 'Mod'}`;
+    sub.style.display = 'flex';
+    sub.style.alignItems = 'center';
+    sub.style.flexWrap = 'wrap';
+    sub.style.gap = '4px 10px';
+    sub.style.marginTop = '3px';
+    const by = document.createElement('span');
+    by.textContent = `Te agregó ${r.ownerName}`;
+    sub.append(modLevelBadge(r.level), by);
     info.append(title, sub);
 
     const openBtn = document.createElement('a');
@@ -176,3 +181,7 @@ els.logoutBtn.addEventListener('click', async () => {
 });
 
 loadDashboard();
+// Back on the tab: refresh, so a level change or a new room from a streamer shows up
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') loadDashboard();
+});

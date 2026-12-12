@@ -211,15 +211,13 @@
           <form id="addModForm" class="copy-row">
             <input id="addModEmailInput" class="input" type="email" placeholder="correo_del_mod@gmail.com" required />
             <select id="addModLevelSelect" class="input" style="width: 142px; flex-shrink: 0">
-              <option value="modbeginner">modbeginner</option>
-              <option value="modmedium">modmedium</option>
-              <option value="modexpert">modexpert</option>
+              <option value="modbeginner">Mod básico</option>
+              <option value="modmedium">Mod medio</option>
+              <option value="modexpert">Mod experto</option>
             </select>
             <button class="btn btn-primary" type="submit">Añadir</button>
           </form>
-          <div style="font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.45">
-            <b>modbeginner</b>: todo pasa por tu Cola. <b>modmedium</b>: fotos directo, GIFs a tu Cola, sin videos. <b>modexpert</b>: puede subir todo.
-          </div>
+          <div id="modLevelsLegend" class="mod-levels-legend"></div>
           <div id="allowedModsList" class="mod-chip-list"></div>
         </div>
 

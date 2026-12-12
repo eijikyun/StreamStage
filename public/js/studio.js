@@ -8,6 +8,9 @@ import {
   sendTextMeme,
   showToast,
   uploadMedia,
+  modLevelBadge,
+  modLevelIcon,
+  modLevelInfo,
 } from '/shared.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
@@ -738,11 +741,14 @@ function renderAllowedMods() {
     row.className = 'mod-chip-row';
     row.style.gap = '8px';
 
+    const icon = modLevelIcon(level, 16);
+    icon.style.marginLeft = '2px';
     const span = document.createElement('span');
     span.style.overflow = 'hidden';
     span.style.textOverflow = 'ellipsis';
     span.style.flex = '1';
     span.textContent = email;
+    span.title = `${email} · ${modLevelInfo(level).label}`;
 
     const sel = document.createElement('select');
     sel.className = 'input';
@@ -753,13 +759,13 @@ function renderAllowedMods() {
     for (const optVal of ['modbeginner', 'modmedium', 'modexpert']) {
       const opt = document.createElement('option');
       opt.value = optVal;
-      opt.textContent = optVal;
+      opt.textContent = modLevelInfo(optVal).label;
       if (optVal === level) opt.selected = true;
       sel.appendChild(opt);
     }
     sel.onchange = () => {
       socket.send({ type: 'mods:set_level', email, level: sel.value });
-      showToast(`Permiso de ${email} cambiado a ${sel.value}`);
+      showToast(`${email} ahora es ${modLevelInfo(sel.value).label}`);
     };
 
     const rm = document.createElement('button');
@@ -772,8 +778,22 @@ function renderAllowedMods() {
     };
 
     // Only the owner's session can change who moderates (the OBS dock link can't)
-    row.append(span, ...(canManage ? [sel, rm] : []));
+    row.append(icon, span, ...(canManage ? [sel, rm] : []));
     els.allowedModsList.append(row);
+  }
+}
+
+// Legend of mod levels with their icons
+{
+  const legend = document.getElementById('modLevelsLegend');
+  const short = { modbeginner: 'todo pasa por tu Cola', modmedium: 'fotos directo, GIFs a tu Cola, sin videos', modexpert: 'puede subir todo' };
+  for (const level of ['modbeginner', 'modmedium', 'modexpert']) {
+    const item = document.createElement('div');
+    item.className = 'mod-levels-legend-item';
+    const text = document.createElement('span');
+    text.textContent = short[level];
+    item.append(modLevelBadge(level, 13), text);
+    legend?.append(item);
   }
 }
 
@@ -784,7 +804,7 @@ els.addModForm.addEventListener('submit', (e) => {
   if (!email) return;
   socket.send({ type: 'mods:add', email, level });
   els.addModEmailInput.value = '';
-  showToast(`Moderador autorizado (${level}): ${email}`);
+  showToast(`Moderador autorizado (${modLevelInfo(level).label}): ${email}`);
 });
 
 // --- Draggable Low-Latency WebRTC Preview (480p @ 15fps) ---

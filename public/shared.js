@@ -804,3 +804,53 @@ export class InteractiveStage {
     });
   }
 }
+
+// --- Mod permission levels: names and icons ---
+// Icon: three offset rounded ribbons, like the interlocking "S" of the logo and a stacked tray.
+// Each level fills one more ribbon in the brand indigo; the rest stay neutral (works in light and dark).
+export const MOD_LEVELS = {
+  modbeginner: { label: 'Mod básico', filled: 1, hint: 'Todo lo que envías pasa primero por la cola de aprobación del streamer.' },
+  modmedium: { label: 'Mod medio', filled: 2, hint: 'Puedes subir fotos directo; los GIFs pasan por la cola de aprobación. Sin videos ni audios.' },
+  modexpert: { label: 'Mod experto', filled: 3, hint: 'Acceso completo: imágenes, GIFs, videos y audios.' },
+};
+
+export function modLevelInfo(level) {
+  return MOD_LEVELS[level] || MOD_LEVELS.modbeginner;
+}
+
+export function modLevelIcon(level, size = 16) {
+  const { filled, label } = modLevelInfo(level);
+  const NS = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  svg.style.flexShrink = '0';
+  // Bottom ribbon first: the level fills from the base up
+  const ribbons = [
+    { x: 1.5, y: 11 },
+    { x: 4.5, y: 6.5 },
+    { x: 1.5, y: 2 },
+  ];
+  ribbons.forEach((r, i) => {
+    const rect = document.createElementNS(NS, 'rect');
+    rect.setAttribute('x', String(r.x));
+    rect.setAttribute('y', String(r.y));
+    rect.setAttribute('width', '10');
+    rect.setAttribute('height', '3');
+    rect.setAttribute('rx', '1.5');
+    rect.setAttribute('fill', i < filled ? 'var(--accent)' : 'var(--border-strong)');
+    svg.append(rect);
+  });
+  return svg;
+}
+
+/** Inline badge: icon + level name. */
+export function modLevelBadge(level, size = 14) {
+  const span = document.createElement('span');
+  span.className = 'mod-level-badge';
+  span.append(modLevelIcon(level, size), document.createTextNode(modLevelInfo(level).label));
+  return span;
+}
