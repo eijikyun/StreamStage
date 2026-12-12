@@ -27,22 +27,22 @@
 }
 
 [data-theme="dark"] {
-  --bg: #0b0e14;
-  --surface: #111827;
-  --surface-subtle: #1a2234;
-  --backstage: #171e2e;
-  --border: #1f2937;
-  --border-strong: #374151;
-  --text: #f3f4f6;
-  --muted: #9ca3af;
-  --muted-light: #6b7280;
-  --ink: #f9fafb;
-  --ink-hover: #e5e7eb;
-  --ink-text: #111827;
+  --bg: #050506;
+  --surface: #0a0a0c;
+  --surface-subtle: #121216;
+  --backstage: #0f0f13;
+  --border: #1c1c22;
+  --border-strong: #2c2c35;
+  --text: #f4f4f5;
+  --muted: #8b8b96;
+  --muted-light: #63636e;
+  --ink: #fafafa;
+  --ink-hover: #e4e4e7;
+  --ink-text: #09090b;
   --danger: #f87171;
   --danger-bg: rgba(239, 68, 68, 0.14);
   --danger-border: rgba(239, 68, 68, 0.35);
-  --dot-color: #263044;
+  --dot-color: #1f1f26;
 }
 
 [data-theme="dark"] .brand img {
