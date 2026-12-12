@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { getPlanLimits, type PlanId } from './config/plans';
+import { getPlanLimits, resolveDesignatedPlan, type PlanId } from './config/plans';
 import type { Env, UserProfile, UserRoomSummary } from './types';
 
 const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -53,8 +53,9 @@ export class AccountRegistry extends DurableObject<Env> {
   }
 
   private normalizeUser(row: UserRow): UserProfile {
-    let plan = (row.plan as PlanId) || 'free';
-    if (plan === 'trial' && row.trial_ends_at && row.trial_ends_at <= Date.now()) {
+    const designated = resolveDesignatedPlan(row.email, this.env.VIP_EMAILS);
+    let plan: PlanId = designated ?? ((row.plan as PlanId) || 'free');
+    if (!designated && plan === 'trial' && row.trial_ends_at && row.trial_ends_at <= Date.now()) {
       plan = 'free';
       this.ctx.storage.sql.exec("UPDATE users SET plan = 'free' WHERE id = ?", row.id);
     }

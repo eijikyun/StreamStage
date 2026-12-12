@@ -1,4 +1,4 @@
-import { getPlanLimits } from '../config/plans';
+import { getPlanLimits, type PlanId } from '../config/plans';
 import { getSessionUserId } from '../security/session';
 import {
   ALLOWED_MIME,
@@ -159,13 +159,13 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     }
 
     // Resolve uploader/session plan limits (defaults to lean Free limits)
-    let effectivePlan: 'free' | 'trial' | 'pro' = 'free';
+    let effectivePlan: PlanId = 'free';
     const uid = await getSessionUserId(request, env);
     if (uid) {
       const reg = getRegistryStub(env);
       const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
       if (uRes.ok) {
-        const uData = (await uRes.json()) as { user?: { plan?: 'free' | 'trial' | 'pro' } };
+        const uData = (await uRes.json()) as { user?: { plan?: PlanId } };
         if (uData.user?.plan) effectivePlan = uData.user.plan;
       }
     }

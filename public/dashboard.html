@@ -150,12 +150,20 @@
         const { user, limits, rooms } = data;
         els.userName.textContent = user.name;
         els.planLabel.textContent = limits.label;
+        if (user.plan === 'founder') {
+          els.planLabel.style.background = '#111827';
+          els.planLabel.style.color = '#ffffff';
+          els.planLabel.style.padding = '3px 9px';
+          els.planLabel.style.borderRadius = '6px';
+          els.planLabel.style.fontWeight = '600';
+        }
         if (user.avatarUrl) {
           els.userAvatar.src = user.avatarUrl;
           els.userAvatar.style.display = 'block';
         }
 
-        els.trialBanner.style.display = user.plan !== 'pro' ? 'flex' : 'none';
+        const hasFullAccess = user.plan === 'pro' || user.plan === 'founder';
+        els.trialBanner.style.display = !hasFullAccess ? 'flex' : 'none';
         els.startTrialBtn.style.display = user.plan === 'free' && !user.trialUsed ? 'inline-flex' : 'none';
         els.quotaText.textContent = `${rooms.length} / ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}`;
 

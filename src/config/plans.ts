@@ -1,4 +1,4 @@
-export type PlanId = 'free' | 'trial' | 'pro';
+export type PlanId = 'free' | 'trial' | 'pro' | 'founder';
 
 export interface PlanLimits {
   id: PlanId;
@@ -15,6 +15,34 @@ export interface PlanLimits {
   allowVideoUploads: boolean;
   allowAudioUploads: boolean;
   allowDiscordIntegration: boolean;
+}
+
+/**
+ * Founder accounts (full unlimited access + "Fundador" role).
+ */
+export const FOUNDER_EMAILS: readonly string[] = [
+  'earboledagiraldo@gmail.com',
+];
+
+/**
+ * Manually designated VIP / Premium accounts (complimentary Pro access).
+ * Add any friend or partner email here in lowercase.
+ */
+export const VIP_PRO_EMAILS: readonly string[] = [];
+
+export function resolveDesignatedPlan(email: string, extraVipCsv?: string): PlanId | null {
+  const normalized = email.trim().toLowerCase();
+  if (!normalized) return null;
+  if (FOUNDER_EMAILS.includes(normalized)) return 'founder';
+  if (VIP_PRO_EMAILS.includes(normalized)) return 'pro';
+  if (extraVipCsv) {
+    const dynamicList = extraVipCsv
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .filter(Boolean);
+    if (dynamicList.includes(normalized)) return 'pro';
+  }
+  return null;
 }
 
 /**
@@ -65,6 +93,22 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     maxFileBytes: 20 * 1024 * 1024, // 20 MB with R2 (4 MB in SQLite base mode)
     maxRoomStorageBytes: 1024 * 1024 * 1024, // 1 GB per room
     mediaRetentionHours: 0, // Permanent library supported
+    allowModsLive: true,
+    allowPermanentLibrary: true,
+    allowVideoUploads: true,
+    allowAudioUploads: true,
+    allowDiscordIntegration: true,
+  },
+  founder: {
+    id: 'founder',
+    label: 'Fundador',
+    priceMonthlyUsd: 0,
+    priceYearlyUsd: 0,
+    maxRooms: 25,
+    maxConcurrentMods: 50,
+    maxFileBytes: 20 * 1024 * 1024,
+    maxRoomStorageBytes: 2 * 1024 * 1024 * 1024,
+    mediaRetentionHours: 0,
     allowModsLive: true,
     allowPermanentLibrary: true,
     allowVideoUploads: true,

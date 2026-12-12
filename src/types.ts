@@ -13,6 +13,7 @@ export interface Env {
   CHECKOUT_URL_MONTHLY?: string;
   CHECKOUT_URL_YEARLY?: string;
   BILLING_WEBHOOK_SECRET?: string;
+  VIP_EMAILS?: string;
 }
 
 export interface UserProfile {
