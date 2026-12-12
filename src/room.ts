@@ -55,6 +55,12 @@ const LIMITS_CACHE_MS = 60 * 1000;
 /** Rooms younger than this skip the "still registered?" check (registry insert happens right after /init). */
 const REGISTRY_GRACE_MS = 60 * 1000;
 
+/** Upload throttles (per sliding minute). */
+const RATE_WINDOW_MS = 60 * 1000;
+const MAX_FILES_PER_CALLER = 20;
+const MAX_FILES_PER_ROOM = 60;
+const MAX_TEXTS_PER_CALLER = 30;
+
 type AuthResult = { role: Role; via: AuthVia };
 type MediaRow = { key: string; size: number; created_at: number; src: 'sqlite' | 'r2' };
 
@@ -72,6 +78,7 @@ export class StreamRoom extends DurableObject<Env> {
   private approvalQueue: Map<string, TrayItem> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
   private allowedMods: Map<string, ModLevel> = new Map();
+  private modIndexChecked = false;
   private codeAttempts: Map<string, { count: number; resetAt: number }> = new Map();
   private previewActive = false;
   private topZ = 1;
@@ -80,6 +87,31 @@ export class StreamRoom extends DurableObject<Env> {
   private disabled = false;
   private registryChecked = false;
   private limitsCache: { limits: PlanLimits; at: number } | null = null;
+  private rateHits: Map<string, number[]> = new Map();
+
+  /** Sliding-window limiter kept in memory (one instance per room). Records the hit when allowed. */
+  private takeRate(keys: Array<[string, number]>): boolean {
+    const now = Date.now();
+    const lists = keys.map(([k, max]) => {
+      const recent = (this.rateHits.get(k) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
+      this.rateHits.set(k, recent);
+      return { recent, max };
+    });
+    if (lists.some(({ recent, max }) => recent.length >= max)) return false;
+    for (const { recent } of lists) recent.push(now);
+    return true;
+  }
+
+  private callerKey(uid: string | null, role: Role): string {
+    return uid ? `uid:${uid}` : `role:${role}`;
+  }
+
+  private allowFileUpload(uid: string | null, role: Role): boolean {
+    return this.takeRate([
+      [`file:${this.callerKey(uid, role)}`, MAX_FILES_PER_CALLER],
+      ['file:room', MAX_FILES_PER_ROOM],
+    ]);
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -149,6 +181,7 @@ export class StreamRoom extends DurableObject<Env> {
   private async ensureLoaded(): Promise<void> {
     if (this.loaded) {
       await this.checkStillRegistered(); // no-op once checked
+      await this.backfillModIndex();
       return;
     }
     const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ] = await Promise.all([
@@ -184,6 +217,34 @@ export class StreamRoom extends DurableObject<Env> {
     }
     this.loaded = true;
     await this.checkStillRegistered();
+    await this.backfillModIndex();
+  }
+
+  /** Tells the account registry this room's mod list, so each mod can see the rooms they belong to. */
+  private async syncModIndex(): Promise<boolean> {
+    if (!this.meta?.ownerUserId || this.disabled) return false;
+    try {
+      const res = await this.getRegistry().fetch(
+        `https://registry/rooms/${encodeURIComponent(this.meta.roomId)}/mods`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mods: this.getAllowedModsList() }),
+        }
+      );
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Mod lists saved before the index existed: send them once. */
+  private async backfillModIndex(): Promise<void> {
+    if (this.modIndexChecked || this.disabled || !this.meta?.ownerUserId) return;
+    this.modIndexChecked = true;
+    if (await this.ctx.storage.get<boolean>('modsIndexed')) return;
+    if (await this.syncModIndex()) await this.ctx.storage.put('modsIndexed', true);
+    else this.modIndexChecked = false; // retry on the next request
   }
 
   /**
@@ -223,6 +284,8 @@ export class StreamRoom extends DurableObject<Env> {
           for (const ws of this.ctx.getWebSockets()) {
             try { ws.close(4004, 'Room deleted'); } catch {}
           }
+          // Deleted by its owner with the old code: its files must not stay reachable by URL
+          await this.purgeAllMedia();
         } else {
           // Anonymous room from before Google login existed: keeps working with its admin token
           await this.ctx.storage.put('registryState', 'anonymous');
@@ -408,6 +471,22 @@ export class StreamRoom extends DurableObject<Env> {
       }
     }
     if (changed) await this.persistState();
+  }
+
+  /** Deletes every file of this room: SQLite blobs, the R2 index and all R2 objects under its prefix. */
+  private async purgeAllMedia(): Promise<void> {
+    this.ctx.storage.sql.exec('DELETE FROM media_blobs');
+    this.ctx.storage.sql.exec('DELETE FROM media_r2');
+    if (this.env.MEDIA_BUCKET && this.meta) {
+      const prefix = `rooms/${this.meta.roomId}/`;
+      let cursor: string | undefined;
+      do {
+        const page = await this.env.MEDIA_BUCKET.list({ prefix, cursor });
+        const keys = page.objects.map((o) => o.key);
+        if (keys.length) await this.env.MEDIA_BUCKET.delete(keys);
+        cursor = page.truncated ? page.cursor : undefined;
+      } while (cursor);
+    }
   }
 
   private storageCapBytes(limits: PlanLimits, src: 'sqlite' | 'r2'): number {
@@ -611,7 +690,8 @@ export class StreamRoom extends DurableObject<Env> {
       const auth = this.resolveAuth(body.token || null, uid);
       if (!auth || !this.meta) {
         return Response.json(
-          { ok: false, error: 'Unauthorized', ownerOnly: Boolean(this.meta?.ownerUserId && !this.disabled) },
+          // Same answer whether or not the room exists (no room enumeration)
+          { ok: false, error: 'Unauthorized' },
           { status: 401 }
         );
       }
@@ -647,16 +727,7 @@ export class StreamRoom extends DurableObject<Env> {
       for (const ws of this.ctx.getWebSockets()) {
         try { ws.close(4004, 'Room deleted'); } catch {}
       }
-      if (this.env.MEDIA_BUCKET) {
-        const prefix = `rooms/${this.meta.roomId}/`;
-        let cursor: string | undefined;
-        do {
-          const page = await this.env.MEDIA_BUCKET.list({ prefix, cursor });
-          const keys = page.objects.map((o) => o.key);
-          if (keys.length) await this.env.MEDIA_BUCKET.delete(keys);
-          cursor = page.truncated ? page.cursor : undefined;
-        } while (cursor);
-      }
+      await this.purgeAllMedia();
       await this.ctx.storage.deleteAlarm();
       await this.ctx.storage.deleteAll();
       this.ensureTables();
@@ -673,19 +744,16 @@ export class StreamRoom extends DurableObject<Env> {
 
     if (url.pathname === '/check-mod-email' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { email?: string };
-      if (!this.meta || this.disabled) return Response.json({ allowed: false, error: 'Sala no encontrada' }, { status: 404 });
-      return Response.json({
-        allowed: this.isModEmailAllowed(body.email),
-        title: this.meta.title,
-      });
+      // Only whitelisted mods learn that the room exists and its title; everyone else gets the same "no"
+      if (!this.meta || this.disabled || !this.isModEmailAllowed(body.email)) {
+        return Response.json({ allowed: false });
+      }
+      return Response.json({ allowed: true, title: this.meta.title });
     }
 
     if (url.pathname === '/verify-mod-code' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { code?: string; email?: string };
-      if (!this.meta || this.disabled) {
-        return Response.json({ error: 'Sala no encontrada' }, { status: 404 });
-      }
-      if (!this.isModEmailAllowed(body.email)) {
+      if (!this.meta || this.disabled || !this.isModEmailAllowed(body.email)) {
         return Response.json(
           { error: 'Tu correo no está en la lista de moderadores autorizados de esta sala.' },
           { status: 403 }
@@ -779,6 +847,10 @@ export class StreamRoom extends DurableObject<Env> {
       if (!body.item) {
         return Response.json({ error: 'Missing item' }, { status: 400 });
       }
+      // Files are throttled when stored (/media, /media-register); texts are throttled here
+      if (body.item.kind === 'text' && !this.takeRate([[`text:${this.callerKey(uid, role)}`, MAX_TEXTS_PER_CALLER]])) {
+        return Response.json({ error: 'Vas muy rápido. Espera un momento antes de enviar más textos.' }, { status: 429 });
+      }
 
       const modLevel: ModLevel | null = role === 'admin' ? 'modexpert' : this.getModLevel(body.email);
       if (role === 'mod' && !modLevel) {
@@ -850,6 +922,9 @@ export class StreamRoom extends DurableObject<Env> {
       if (!key || !this.meta || !key.startsWith(`rooms/${this.meta.roomId}/`)) {
         return new Response('Invalid key', { status: 400 });
       }
+      if (!this.allowFileUpload(uid, role)) {
+        return new Response('Too many uploads', { status: 429 });
+      }
 
       const buf = new Uint8Array(await request.arrayBuffer());
       const now = Date.now();
@@ -883,6 +958,9 @@ export class StreamRoom extends DurableObject<Env> {
       const size = Number(body.size ?? 0);
       if (!this.meta || !key.startsWith(`rooms/${this.meta.roomId}/`) || !Number.isFinite(size) || size <= 0) {
         return Response.json({ error: 'Invalid media' }, { status: 400 });
+      }
+      if (!this.allowFileUpload(uid, role)) {
+        return Response.json({ error: 'Too many uploads' }, { status: 429 });
       }
       if (!(await this.reserveStorage(size, 'r2'))) {
         return Response.json({ error: 'Room storage quota exceeded' }, { status: 413 });
@@ -1244,6 +1322,7 @@ export class StreamRoom extends DurableObject<Env> {
           }
         }
         this.broadcast({ type: 'mods:list', allowedMods: this.getAllowedModsList() }, ['admin']);
+        await this.syncModIndex();
         break;
       }
 
@@ -1261,6 +1340,7 @@ export class StreamRoom extends DurableObject<Env> {
         }
         this.broadcast({ type: 'mods:list', allowedMods: this.getAllowedModsList() }, ['admin']);
         this.broadcastPresence();
+        await this.syncModIndex();
         break;
       }
 

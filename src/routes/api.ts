@@ -122,6 +122,13 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       headers: roomHeaders(uid),
       body: JSON.stringify({ token }),
     });
+    if (!res.ok) {
+      // Depends only on the caller's session, never on whether the room exists
+      return Response.json(
+        { ok: false, error: 'Unauthorized', loginRequired: !uid },
+        { status: 401, headers: securityHeaders() }
+      );
+    }
     return new Response(res.body, {
       status: res.status,
       headers: { 'Content-Type': 'application/json', ...securityHeaders() },
@@ -307,7 +314,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       uid,
     });
     if (!saved.ok) {
-      return Response.json({ error: saved.error || 'Error al guardar archivo' }, { status: 500 });
+      return Response.json({ error: saved.error || 'Error al guardar archivo' }, { status: saved.status || 500 });
     }
 
     const trayItem: TrayItem = {

@@ -9,6 +9,28 @@ import { SESSION_UID_HEADER, type Env } from './types';
 
 export { StreamRoom, AccountRegistry };
 
+/**
+ * Content-Security-Policy for HTML pages. Scripts only from our own files (no inline JS, no eval),
+ * so an injected <script> or onerror= can't run. Inline styles stay allowed (many style="" attributes).
+ */
+function pageCsp(url: URL): string {
+  const wsOrigin = `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}`;
+  return [
+    "default-src 'self'",
+    "script-src 'self'",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https://*.googleusercontent.com",
+    "media-src 'self' blob:",
+    `connect-src 'self' ${wsOrigin}`,
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+    ...(url.protocol === 'https:' ? ['upgrade-insecure-requests'] : []),
+  ].join('; ');
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -87,6 +109,9 @@ export default {
     const outHeaders = new Headers(assetRes.headers);
     for (const [k, v] of Object.entries(securityHeaders(isHttps))) {
       if (!outHeaders.has(k)) outHeaders.set(k, v);
+    }
+    if ((outHeaders.get('Content-Type') || '').includes('text/html')) {
+      outHeaders.set('Content-Security-Policy', pageCsp(url));
     }
     return new Response(assetRes.body, {
       status: assetRes.status,

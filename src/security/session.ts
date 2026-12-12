@@ -24,7 +24,14 @@ async function getSigningKey(env: Env): Promise<CryptoKey | null> {
   return crypto.subtle.importKey('raw', enc, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
 }
 
-export async function signSessionToken(payload: { uid: string; exp: number }, env: Env): Promise<string> {
+export interface SessionPayload {
+  uid: string;
+  /** Server-side session id: logout deletes it, so a stolen cookie stops working. */
+  sid: string;
+  exp: number;
+}
+
+export async function signSessionToken(payload: SessionPayload, env: Env): Promise<string> {
   const key = await getSigningKey(env);
   if (!key) throw new Error('SESSION_SECRET not configured');
   const data = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
@@ -32,7 +39,7 @@ export async function signSessionToken(payload: { uid: string; exp: number }, en
   return `${data}.${base64UrlEncode(sig)}`;
 }
 
-export async function verifySessionToken(token: string, env: Env): Promise<{ uid: string; exp: number } | null> {
+export async function verifySessionToken(token: string, env: Env): Promise<SessionPayload | null> {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [data, sigStr] = parts;
@@ -42,8 +49,9 @@ export async function verifySessionToken(token: string, env: Env): Promise<{ uid
     const sig = base64UrlDecode(sigStr);
     const ok = await crypto.subtle.verify('HMAC', key, sig, new TextEncoder().encode(data));
     if (!ok) return null;
-    const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecode(data))) as { uid: string; exp: number };
-    if (!parsed.uid || !parsed.exp || parsed.exp < Date.now()) return null;
+    const parsed = JSON.parse(new TextDecoder().decode(base64UrlDecode(data))) as SessionPayload;
+    // Tokens without a server-side session id (issued before revocation existed) are no longer accepted
+    if (!parsed.uid || !parsed.sid || !parsed.exp || parsed.exp < Date.now()) return null;
     return parsed;
   } catch {
     return null;
@@ -68,12 +76,55 @@ export function parseCookies(request: Request): Record<string, string> {
   return out;
 }
 
-export async function getSessionUserId(request: Request, env: Env): Promise<string | null> {
-  const cookies = parseCookies(request);
-  const raw = cookies[SESSION_COOKIE];
+function registry(env: Env) {
+  return env.ACCOUNT_REGISTRY.get(env.ACCOUNT_REGISTRY.idFromName('global-registry'));
+}
+
+/** Signed session from the cookie, without checking whether it was revoked. */
+export async function readSessionToken(request: Request, env: Env): Promise<SessionPayload | null> {
+  const raw = parseCookies(request)[SESSION_COOKIE];
   if (!raw) return null;
-  const verified = await verifySessionToken(raw, env);
-  return verified?.uid ?? null;
+  return verifySessionToken(raw, env);
+}
+
+/** Creates a server-side session and returns the signed cookie value. */
+export async function createSession(uid: string, maxAgeMs: number, env: Env): Promise<string> {
+  const exp = Date.now() + maxAgeMs;
+  const res = await registry(env).fetch('https://registry/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId: uid, expiresAt: exp }),
+  });
+  if (!res.ok) throw new Error('Could not create session');
+  const { sid } = (await res.json()) as { sid: string };
+  return signSessionToken({ uid, sid, exp }, env);
+}
+
+/** Deletes the server-side session behind this request's cookie (logout). */
+export async function revokeSession(request: Request, env: Env): Promise<void> {
+  const s = await readSessionToken(request, env);
+  if (!s) return;
+  await registry(env).fetch(`https://registry/sessions/${encodeURIComponent(s.sid)}`, { method: 'DELETE' });
+}
+
+// One lookup per request even if several handlers ask
+const sessionCache = new WeakMap<Request, Promise<string | null>>();
+
+export function getSessionUserId(request: Request, env: Env): Promise<string | null> {
+  let p = sessionCache.get(request);
+  if (!p) {
+    p = (async () => {
+      const s = await readSessionToken(request, env);
+      if (!s) return null;
+      // Signed is not enough: the session must still exist (logout deletes it)
+      const res = await registry(env).fetch(
+        `https://registry/sessions/${encodeURIComponent(s.sid)}?uid=${encodeURIComponent(s.uid)}`
+      );
+      return res.ok ? s.uid : null;
+    })().catch(() => null);
+    sessionCache.set(request, p);
+  }
+  return p;
 }
 
 export function buildCookie(name: string, value: string, maxAgeSec: number, isHttps: boolean): string {

@@ -4,9 +4,10 @@ import {
   SESSION_COOKIE,
   buildCookie,
   createPkcePair,
+  createSession,
   getSessionUserId,
   parseCookies,
-  signSessionToken,
+  revokeSession,
 } from '../security/session';
 import type { Env } from '../types';
 
@@ -38,9 +39,18 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
         { headers: securityHeaders() }
       );
     }
-    const data = (await res.json()) as Record<string, unknown>;
+    const data = (await res.json()) as { user?: { email?: string }; rooms?: Array<{ id: string }> } & Record<string, unknown>;
+    // Rooms where a streamer added this account as a mod (email verified by Google at login)
+    let modRooms: unknown[] = [];
+    if (data.user?.email) {
+      const mr = await reg.fetch(`https://registry/mod-rooms?email=${encodeURIComponent(data.user.email)}`);
+      if (mr.ok) {
+        const own = new Set((data.rooms ?? []).map((r) => r.id));
+        modRooms = ((await mr.json()) as { rooms: Array<{ id: string }> }).rooms.filter((r) => !own.has(r.id));
+      }
+    }
     return Response.json(
-      { authenticated: true, googleConfigured, ...data },
+      { authenticated: true, googleConfigured, ...data, modRooms },
       { headers: securityHeaders() }
     );
   }
@@ -153,10 +163,7 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     });
 
     const { user } = (await upsertRes.json()) as { user: { id: string } };
-    const sessionJwt = await signSessionToken(
-      { uid: user.id, exp: Date.now() + 30 * 24 * 60 * 60 * 1000 },
-      env
-    );
+    const sessionJwt = await createSession(user.id, 30 * 24 * 60 * 60 * 1000, env);
 
     const nextPath = stored.returnTo && stored.returnTo.startsWith('/') ? stored.returnTo : '/dashboard';
     const headers = new Headers({ Location: `${url.origin}${nextPath}` });
@@ -168,6 +175,8 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
 
   // 4. Logout: POST /api/auth/logout
   if (pathname === '/api/auth/logout' && request.method === 'POST') {
+    // Delete the server-side session so a copied cookie stops working too
+    await revokeSession(request, env).catch(() => {});
     return Response.json(
       { ok: true },
       {

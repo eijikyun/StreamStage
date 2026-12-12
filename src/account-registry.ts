@@ -49,6 +49,22 @@ export class AccountRegistry extends DurableObject<Env> {
       );
 
       CREATE INDEX IF NOT EXISTS idx_rooms_owner ON rooms(owner_user_id);
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+      -- Reverse index of each room's mod whitelist, so a mod sees the rooms they were added to
+      CREATE TABLE IF NOT EXISTS room_mods (
+        room_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        level TEXT NOT NULL,
+        PRIMARY KEY (room_id, email)
+      );
+      CREATE INDEX IF NOT EXISTS idx_room_mods_email ON room_mods(email);
     `);
   }
 
@@ -89,6 +105,41 @@ export class AccountRegistry extends DurableObject<Env> {
 
   override async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
+
+    // --- Server-side sessions (logout really ends a session) ---
+    if (url.pathname === '/sessions' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { userId?: string; expiresAt?: number };
+      if (!body.userId || !body.expiresAt) return Response.json({ error: 'Invalid session' }, { status: 400 });
+      const now = Date.now();
+      this.ctx.storage.sql.exec('DELETE FROM sessions WHERE expires_at < ?', now);
+      const bytes = new Uint8Array(24);
+      crypto.getRandomValues(bytes);
+      const sid = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+      this.ctx.storage.sql.exec(
+        'INSERT INTO sessions (id, user_id, expires_at) VALUES (?, ?, ?)',
+        sid,
+        body.userId,
+        body.expiresAt
+      );
+      return Response.json({ sid });
+    }
+
+    const sessionMatch = url.pathname.match(/^\/sessions\/([a-f0-9]{48})$/);
+    if (sessionMatch && request.method === 'GET') {
+      const rows = this.ctx.storage.sql
+        .exec<{ id: string }>(
+          'SELECT id FROM sessions WHERE id = ? AND user_id = ? AND expires_at > ?',
+          sessionMatch[1],
+          url.searchParams.get('uid') || '',
+          Date.now()
+        )
+        .toArray();
+      return rows.length ? Response.json({ valid: true }) : Response.json({ valid: false }, { status: 404 });
+    }
+    if (sessionMatch && request.method === 'DELETE') {
+      this.ctx.storage.sql.exec('DELETE FROM sessions WHERE id = ?', sessionMatch[1]);
+      return Response.json({ ok: true });
+    }
 
     // Upsert user from Google OAuth
     if (url.pathname === '/users/upsert-google' && request.method === 'POST') {
@@ -275,6 +326,45 @@ export class AccountRegistry extends DurableObject<Env> {
       return Response.json({ exists: true, ownerUserId: rows[0].owner_user_id, ownerEmail: rows[0].email ?? undefined });
     }
 
+    // Replace a room's mod list in the reverse index (sent by the room after every change)
+    const modsMatch = url.pathname.match(/^\/rooms\/([a-z0-9-]+)\/mods$/i);
+    if (modsMatch && request.method === 'PUT') {
+      const roomId = modsMatch[1];
+      const body = (await request.json().catch(() => ({}))) as { mods?: Array<{ email?: string; level?: string }> };
+      this.ctx.storage.sql.exec('DELETE FROM room_mods WHERE room_id = ?', roomId);
+      for (const m of (body.mods ?? []).slice(0, 500)) {
+        if (typeof m.email !== 'string' || typeof m.level !== 'string') continue;
+        this.ctx.storage.sql.exec(
+          'INSERT OR REPLACE INTO room_mods (room_id, email, level) VALUES (?, ?, ?)',
+          roomId,
+          m.email.trim().toLowerCase(),
+          m.level
+        );
+      }
+      return Response.json({ ok: true });
+    }
+
+    // Rooms where this email is a mod, with the streamer's display name (never their email)
+    if (url.pathname === '/mod-rooms' && request.method === 'GET') {
+      const email = (url.searchParams.get('email') || '').trim().toLowerCase();
+      if (!email) return Response.json({ rooms: [] });
+      const rows = this.ctx.storage.sql
+        .exec<{ id: string; title: string; level: string; owner_name: string | null }>(
+          `SELECT r.id, r.title, m.level, u.name AS owner_name
+             FROM room_mods m
+             JOIN rooms r ON r.id = m.room_id
+             LEFT JOIN users u ON u.id = r.owner_user_id
+            WHERE m.email = ?
+            ORDER BY r.created_at DESC
+            LIMIT 100`,
+          email
+        )
+        .toArray();
+      return Response.json({
+        rooms: rows.map((r) => ({ id: r.id, title: r.title, level: r.level, ownerName: r.owner_name || 'Streamer' })),
+      });
+    }
+
     // Delete room owned by user
     const delMatch = url.pathname.match(/^\/rooms\/([a-z0-9-]+)$/i);
     if (delMatch && request.method === 'DELETE') {
@@ -285,6 +375,8 @@ export class AccountRegistry extends DurableObject<Env> {
         roomId,
         userId
       );
+      const stillThere = this.ctx.storage.sql.exec('SELECT 1 FROM rooms WHERE id = ?', roomId).toArray().length > 0;
+      if (!stillThere) this.ctx.storage.sql.exec('DELETE FROM room_mods WHERE room_id = ?', roomId);
       return Response.json({ ok: true });
     }
 

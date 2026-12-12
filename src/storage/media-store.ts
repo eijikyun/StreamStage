@@ -20,7 +20,17 @@ export async function saveMediaObject(
   env: Env,
   stub: DurableObjectStub<StreamRoom>,
   input: SaveMediaInput
-): Promise<{ ok: boolean; error?: string }> {
+): Promise<{ ok: boolean; error?: string; status?: number }> {
+  const fail = (status: number) => ({
+    ok: false,
+    status: status === 413 || status === 429 ? status : 500,
+    error:
+      status === 413
+        ? 'La sala no tiene espacio para este archivo en tu plan.'
+        : status === 429
+          ? 'Vas muy rápido. Espera un minuto antes de subir más archivos.'
+          : 'Error al guardar el archivo',
+  });
   const uidHeaders: Record<string, string> = input.uid ? { [SESSION_UID_HEADER]: input.uid } : {};
 
   if (env.MEDIA_BUCKET) {
@@ -30,12 +40,7 @@ export async function saveMediaObject(
       headers: { 'Content-Type': 'application/json', ...uidHeaders },
       body: JSON.stringify({ key: input.key, size: input.data.byteLength, token: input.token }),
     });
-    if (!regRes.ok) {
-      return {
-        ok: false,
-        error: regRes.status === 413 ? 'La sala no tiene espacio para este archivo en tu plan.' : 'Error al guardar el archivo',
-      };
-    }
+    if (!regRes.ok) return fail(regRes.status);
     await env.MEDIA_BUCKET.put(input.key, input.data, {
       httpMetadata: {
         contentType: input.mimeType,
@@ -56,12 +61,7 @@ export async function saveMediaObject(
     headers: uidHeaders,
     body: input.data,
   });
-  if (!putRes.ok) {
-    return {
-      ok: false,
-      error: putRes.status === 413 ? 'La sala no tiene espacio para este archivo en tu plan.' : 'Error al guardar el archivo',
-    };
-  }
+  if (!putRes.ok) return fail(putRes.status);
   return { ok: true };
 }
 
