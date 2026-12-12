@@ -17,6 +17,15 @@ function generateToken(bytes = 24): string {
   return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+function generateModCode(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(6);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (const b of bytes) raw += chars[b % chars.length];
+  return `${raw.slice(0, 3)}-${raw.slice(3)}`;
+}
+
 function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
@@ -225,20 +234,26 @@ export class StreamRoom extends DurableObject<Env> {
       const body = (await request.json().catch(() => ({}))) as {
         roomId?: string;
         title?: string;
+        ownerUserId?: string;
       };
       if (!this.meta) {
         this.meta = {
           roomId: body.roomId || `stage-${generateToken(4)}`,
           title: (body.title || 'Mi Directo').trim().slice(0, 60),
+          ownerUserId: body.ownerUserId,
           createdAt: Date.now(),
           tokens: {
             adminToken: generateToken(24),
             modToken: generateToken(18),
+            modCode: generateModCode(),
             overlayToken: generateToken(24),
           },
         };
         await this.ctx.storage.put('meta', this.meta);
         await this.persistState();
+      } else if (!this.meta.tokens.modCode) {
+        this.meta.tokens.modCode = generateModCode();
+        await this.ctx.storage.put('meta', this.meta);
       }
       return Response.json(this.meta);
     }
@@ -249,12 +264,40 @@ export class StreamRoom extends DurableObject<Env> {
       if (!role || !this.meta) {
         return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
       }
+      if (!this.meta.tokens.modCode) {
+        this.meta.tokens.modCode = generateModCode();
+        await this.ctx.storage.put('meta', this.meta);
+      }
       return Response.json({
         ok: true,
         role,
         roomId: this.meta.roomId,
         title: this.meta.title,
+        ownerUserId: this.meta.ownerUserId,
         tokens: role === 'admin' ? this.meta.tokens : undefined,
+      });
+    }
+
+    if (url.pathname === '/verify-mod-code' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { code?: string };
+      if (!this.meta) {
+        return Response.json({ error: 'Sala no encontrada' }, { status: 404 });
+      }
+      if (!this.meta.tokens.modCode) {
+        this.meta.tokens.modCode = generateModCode();
+        await this.ctx.storage.put('meta', this.meta);
+      }
+      const normalize = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const inputCode = normalize(body.code ?? '');
+      const actualCode = normalize(this.meta.tokens.modCode);
+      if (!inputCode || inputCode !== actualCode) {
+        return Response.json({ error: 'Código de acceso incorrecto' }, { status: 401 });
+      }
+      return Response.json({
+        ok: true,
+        roomId: this.meta.roomId,
+        title: this.meta.title,
+        modToken: this.meta.tokens.modToken,
       });
     }
 
@@ -272,6 +315,9 @@ export class StreamRoom extends DurableObject<Env> {
 
       const newToken = generateToken(body.target === 'overlayToken' ? 24 : 18);
       this.meta.tokens[body.target] = newToken;
+      if (body.target === 'modToken') {
+        this.meta.tokens.modCode = generateModCode();
+      }
       await this.ctx.storage.put('meta', this.meta);
 
       // Disconnect existing sockets of the rotated role
@@ -312,7 +358,8 @@ export class StreamRoom extends DurableObject<Env> {
 
       let spawned: StageItem | null = null;
       if (body.autoSpawn && (role === 'admin' || this.settings.allowModsLive)) {
-        spawned = this.createStageItemFromTray(body.item, 50, 50);
+        // Spawn in the left off-screen backstage margin so it never interrupts the live stream
+        spawned = this.createStageItemFromTray(body.item, -14, 24);
         this.stage.set(spawned.id, spawned);
         await this.scheduleNextAlarm();
       }
@@ -431,8 +478,8 @@ export class StreamRoom extends DurableObject<Env> {
       height = clamp((width * (16 / 9)) / aspect, 10, 65);
     }
 
-    const x = clamp(centerX - width / 2, 0, 100 - width);
-    const y = clamp(centerY - height / 2, 0, 100 - height);
+    const x = clamp(centerX - width / 2, -40, 120);
+    const y = clamp(centerY - height / 2, -35, 115);
     this.topZ += 1;
 
     const expiresAt =
@@ -485,8 +532,9 @@ export class StreamRoom extends DurableObject<Env> {
         const trayItem = this.tray.get(trayId);
         if (!trayItem) return;
 
-        const cx = typeof msg.x === 'number' ? clamp(msg.x, 5, 95) : 50;
-        const cy = typeof msg.y === 'number' ? clamp(msg.y, 5, 95) : 50;
+        // Default spawn is in the left backstage margin (-14%, 24%) unless dropped at explicit x/y
+        const cx = typeof msg.x === 'number' ? clamp(msg.x, -35, 125) : -14;
+        const cy = typeof msg.y === 'number' ? clamp(msg.y, -30, 120) : 24;
         const stageItem = this.createStageItemFromTray(trayItem, cx, cy);
         this.stage.set(stageItem.id, stageItem);
         await this.persistState();
@@ -502,8 +550,8 @@ export class StreamRoom extends DurableObject<Env> {
         if (!current) return;
 
         const patch = (msg.patch ?? {}) as Partial<StageItem>;
-        if (typeof patch.x === 'number') current.x = clamp(patch.x, -50, 100);
-        if (typeof patch.y === 'number') current.y = clamp(patch.y, -50, 100);
+        if (typeof patch.x === 'number') current.x = clamp(patch.x, -55, 130);
+        if (typeof patch.y === 'number') current.y = clamp(patch.y, -50, 125);
         if (typeof patch.width === 'number') current.width = clamp(patch.width, 4, 120);
         if (typeof patch.height === 'number') current.height = clamp(patch.height, 4, 120);
         if (typeof patch.rotation === 'number') current.rotation = patch.rotation % 360;

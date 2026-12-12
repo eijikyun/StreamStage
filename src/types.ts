@@ -41,6 +41,7 @@ export type MediaKind = 'image' | 'video' | 'audio' | 'text';
 export interface RoomTokens {
   adminToken: string;
   modToken: string;
+  modCode: string;
   overlayToken: string;
 }
 
@@ -53,6 +54,7 @@ export interface RoomSettings {
 export interface RoomMeta {
   roomId: string;
   title: string;
+  ownerUserId?: string;
   createdAt: number;
   tokens: RoomTokens;
 }

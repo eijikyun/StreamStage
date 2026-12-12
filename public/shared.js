@@ -20,8 +20,109 @@ export function copyText(text, label = 'Enlace copiado') {
 }
 
 /**
- * Compress static images (PNG/JPEG/WebP) larger than 1920px to WebP client-side.
- * Keeps GIFs, videos, and audio untouched.
+ * Client-side video compressor for large videos (>3.5 MB) using Canvas + MediaRecorder.
+ * Scales down to max 960px wide and encodes WebM at ~1.4 Mbps with audio preserved.
+ */
+async function compressVideoIfNeeded(file, targetBytes = 3.5 * 1024 * 1024) {
+  if (!file.type.startsWith('video/') || file.size <= targetBytes) return file;
+  if (typeof MediaRecorder === 'undefined') return file;
+
+  const mimeCandidates = [
+    'video/webm;codecs=vp8,opus',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
+  ];
+  const recMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m));
+  if (!recMime) return file;
+
+  showToast('Comprimiendo video antes de subir...', 8000);
+  const srcUrl = URL.createObjectURL(file);
+  try {
+    const video = document.createElement('video');
+    video.src = srcUrl;
+    video.muted = false;
+    video.playsInline = true;
+    video.crossOrigin = 'anonymous';
+
+    await new Promise((resolve, reject) => {
+      video.onloadedmetadata = resolve;
+      video.onerror = reject;
+    });
+
+    // Skip client re-encode for very long videos (>35s) to keep it fast
+    if (!Number.isFinite(video.duration) || video.duration > 35) {
+      return file;
+    }
+
+    const maxW = 960;
+    const scale = Math.min(1, maxW / Math.max(1, video.videoWidth));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(2, Math.round((video.videoWidth * scale) / 2) * 2);
+    canvas.height = Math.max(2, Math.round((video.videoHeight * scale) / 2) * 2);
+    const ctx = canvas.getContext('2d');
+
+    const canvasStream = canvas.captureStream(24);
+    const tracks = [...canvasStream.getVideoTracks()];
+
+    // Try capturing audio track if browser supports captureStream on <video>
+    try {
+      const vidStream = video.captureStream ? video.captureStream() : video.mozCaptureStream?.();
+      if (vidStream) {
+        for (const t of vidStream.getAudioTracks()) tracks.push(t);
+      }
+    } catch {
+      // Proceed with video-only if audio capture is restricted
+    }
+
+    const combined = new MediaStream(tracks);
+    const bitrate = Math.min(1_500_000, Math.max(450_000, Math.floor((targetBytes * 7) / Math.max(1, video.duration))));
+    const recorder = new MediaRecorder(combined, { mimeType: recMime, videoBitsPerSecond: bitrate });
+    const chunks = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) chunks.push(e.data);
+    };
+
+    const done = new Promise((resolve) => {
+      recorder.onstop = resolve;
+    });
+
+    let rafId = 0;
+    const drawFrame = () => {
+      if (video.paused || video.ended) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      rafId = requestAnimationFrame(drawFrame);
+    };
+
+    video.muted = true; // Keep silent during background re-encode
+    recorder.start(250);
+    await video.play();
+    drawFrame();
+
+    await new Promise((resolve) => {
+      video.onended = resolve;
+      setTimeout(resolve, Math.min(38000, Math.ceil(video.duration * 1000) + 1500));
+    });
+
+    cancelAnimationFrame(rafId);
+    if (recorder.state !== 'inactive') recorder.stop();
+    await done;
+
+    const blob = new Blob(chunks, { type: 'video/webm' });
+    if (blob.size > 0 && blob.size < file.size) {
+      const baseName = file.name.replace(/\.[^.]+$/, '');
+      return new File([blob], `${baseName}.webm`, { type: 'video/webm' });
+    }
+    return file;
+  } catch {
+    return file;
+  } finally {
+    URL.revokeObjectURL(srcUrl);
+  }
+}
+
+/**
+ * Compress static images (PNG/JPEG/WebP) and large videos client-side before upload.
+ * Keeps GIFs untouched so animations stay intact.
  */
 export async function prepareFileForUpload(file) {
   const result = { file, aspectRatio: 16 / 9 };
@@ -71,6 +172,7 @@ export async function prepareFileForUpload(file) {
     } finally {
       URL.revokeObjectURL(vidUrl);
     }
+    result.file = await compressVideoIfNeeded(file);
   }
 
   return result;
@@ -205,6 +307,7 @@ export class InteractiveStage {
     this.items = new Map();
     this.nodes = new Map();
     this.selectedId = null;
+    this.draggingId = null;
     this.lastEmit = 0;
 
     this.setupCanvasEvents();
@@ -225,6 +328,16 @@ export class InteractiveStage {
   }
 
   upsertItem(item) {
+    // Never let a delayed server echo overwrite coordinates while the user is actively dragging/resizing!
+    if (this.draggingId === item.id) {
+      const existing = this.items.get(item.id);
+      if (existing) {
+        existing.zIndex = item.zIndex;
+        const node = this.nodes.get(item.id);
+        if (node) node.style.zIndex = String(item.zIndex || 1);
+      }
+      return;
+    }
     this.items.set(item.id, item);
     this.renderItem(item);
     if (this.selectedId === item.id) {
@@ -261,24 +374,26 @@ export class InteractiveStage {
   }
 
   setupCanvasEvents() {
-    this.canvasEl.addEventListener('pointerdown', (e) => {
-      if (e.target === this.canvasEl) {
+    const dropTarget = this.canvasEl.closest('.stage-desk') || this.canvasEl;
+
+    dropTarget.addEventListener('pointerdown', (e) => {
+      if (e.target === this.canvasEl || e.target === dropTarget) {
         this.select(null);
       }
     });
 
-    // Drop tray item OR local file directly onto the stage
-    this.canvasEl.addEventListener('dragover', (e) => {
+    // Drop tray item OR local file onto the stage OR the gray backstage margin
+    dropTarget.addEventListener('dragover', (e) => {
       if (!this.canEdit) return;
       e.preventDefault();
       this.canvasEl.classList.add('drag-over');
     });
 
-    this.canvasEl.addEventListener('dragleave', () => {
-      this.canvasEl.classList.remove('drag-over');
+    dropTarget.addEventListener('dragleave', (e) => {
+      if (e.target === dropTarget) this.canvasEl.classList.remove('drag-over');
     });
 
-    this.canvasEl.addEventListener('drop', (e) => {
+    dropTarget.addEventListener('drop', (e) => {
       this.canvasEl.classList.remove('drag-over');
       if (!this.canEdit) return;
       e.preventDefault();
@@ -411,13 +526,17 @@ export class InteractiveStage {
       if (!this.canEdit) return;
       if (e.target.closest('.handle-resize, .handle-rotate, .handle-delete')) return;
       e.stopPropagation();
+      e.preventDefault();
 
       this.select(id);
       const item = this.items.get(id);
       if (!item) return;
 
-      // Bring to front on click
-      this.onUpdate?.(id, { zIndex: -1 }, true);
+      this.draggingId = id;
+      try { node.setPointerCapture(e.pointerId); } catch {}
+
+      // Bring to front on click without overwriting current drag position
+      this.onUpdate?.(id, { zIndex: -1 }, false);
 
       const rect = this.canvasEl.getBoundingClientRect();
       const startX = e.clientX;
@@ -435,24 +554,30 @@ export class InteractiveStage {
         this.emitThrottled(id, { x: item.x, y: item.y }, false);
       };
 
-      const onUp = () => {
+      const onUp = (ev) => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        this.emitThrottled(id, { x: item.x, y: item.y }, true);
+        window.removeEventListener('pointercancel', onUp);
+        try { node.releasePointerCapture(ev.pointerId); } catch {}
+        this.draggingId = null;
+        this.onUpdate?.(id, { x: item.x, y: item.y }, true);
       };
 
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     });
   }
 
   attachResize(handle, id) {
     handle.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      e.preventDefault();
       const item = this.items.get(id);
       const node = this.nodes.get(id);
       if (!item || !node) return;
 
+      this.draggingId = id;
       const rect = this.canvasEl.getBoundingClientRect();
       const startX = e.clientX;
       const startY = e.clientY;
@@ -478,21 +603,26 @@ export class InteractiveStage {
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        this.emitThrottled(id, { width: item.width, height: item.height }, true);
+        window.removeEventListener('pointercancel', onUp);
+        this.draggingId = null;
+        this.onUpdate?.(id, { width: item.width, height: item.height }, true);
       };
 
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     });
   }
 
   attachRotate(handle, id) {
     handle.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
+      e.preventDefault();
       const item = this.items.get(id);
       const node = this.nodes.get(id);
       if (!item || !node) return;
 
+      this.draggingId = id;
       const box = node.getBoundingClientRect();
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;
@@ -507,11 +637,14 @@ export class InteractiveStage {
       const onUp = () => {
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
-        this.emitThrottled(id, { rotation: item.rotation }, true);
+        window.removeEventListener('pointercancel', onUp);
+        this.draggingId = null;
+        this.onUpdate?.(id, { rotation: item.rotation }, true);
       };
 
       window.addEventListener('pointermove', onMove);
       window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
     });
   }
 }

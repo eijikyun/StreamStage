@@ -77,8 +77,11 @@
         </div>
 
         <div class="stage-container">
-          <div id="stageCanvas" class="stage-canvas">
-            <div id="camGuide" class="cam-guide" style="display: none">Cámara</div>
+          <div class="stage-desk">
+            <span class="backstage-label">Margen fuera de cámara (invisible en OBS)</span>
+            <div id="stageCanvas" class="stage-canvas">
+              <div id="camGuide" class="cam-guide" style="display: none">Cámara</div>
+            </div>
           </div>
           <div class="stage-footer-meta">
             <span class="resolution-chip">1920 × 1080</span>
@@ -190,11 +193,24 @@
         </div>
 
         <div>
-          <label class="field-label">Enlace para moderadores</label>
+          <label class="field-label">Enlace para moderadores (pide login con Google y código)</label>
           <div class="copy-row">
             <input id="modUrlInput" class="input" readonly />
             <button id="copyModBtn" class="btn btn-primary" type="button">Copiar</button>
-            <button id="regenModBtn" class="btn btn-danger-soft" type="button" title="Expulsa mods actuales y genera un nuevo enlace">Rotar</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="field-label">Código de acceso para moderadores</label>
+          <div class="copy-row">
+            <input
+              id="modCodeInput"
+              class="input"
+              readonly
+              style="font-weight: 700; letter-spacing: 0.14em; font-size: 15px; text-align: center"
+            />
+            <button id="copyModCodeBtn" class="btn btn-primary" type="button">Copiar</button>
+            <button id="regenModBtn" class="btn btn-danger-soft" type="button" title="Expulsa mods actuales y genera un código nuevo">Rotar</button>
           </div>
         </div>
 
@@ -262,8 +278,10 @@
         closeModalBtn: document.getElementById('closeModalBtn'),
         obsUrlInput: document.getElementById('obsUrlInput'),
         modUrlInput: document.getElementById('modUrlInput'),
+        modCodeInput: document.getElementById('modCodeInput'),
         copyObsBtn: document.getElementById('copyObsBtn'),
         copyModBtn: document.getElementById('copyModBtn'),
+        copyModCodeBtn: document.getElementById('copyModCodeBtn'),
         regenObsBtn: document.getElementById('regenObsBtn'),
         regenModBtn: document.getElementById('regenModBtn'),
       };
@@ -289,7 +307,8 @@
         if (!tokens) return;
         const base = location.origin;
         els.obsUrlInput.value = `${base}/overlay?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(tokens.overlayToken)}`;
-        els.modUrlInput.value = `${base}/mod?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(tokens.modToken)}`;
+        els.modUrlInput.value = `${base}/mod?room=${encodeURIComponent(roomId)}`;
+        els.modCodeInput.value = tokens.modCode || '---';
       }
 
       const stage = new InteractiveStage({
@@ -406,11 +425,11 @@
           const sendBtn = document.createElement('button');
           sendBtn.type = 'button';
           sendBtn.className = 'tray-quick-send';
-          sendBtn.title = 'Enviar al directo';
+          sendBtn.title = 'Colocar en margen fuera de cámara';
           sendBtn.textContent = '↗';
           sendBtn.onclick = (e) => {
             e.stopPropagation();
-            socket.send({ type: 'stage:spawn', trayId: item.id, x: 50, y: 50 });
+            socket.send({ type: 'stage:spawn', trayId: item.id });
           };
           preview.appendChild(sendBtn);
 
@@ -619,6 +638,7 @@
       });
       els.copyObsBtn.onclick = () => copyText(els.obsUrlInput.value, 'Enlace de OBS copiado');
       els.copyModBtn.onclick = () => copyText(els.modUrlInput.value, 'Enlace de mods copiado');
+      els.copyModCodeBtn.onclick = () => copyText(els.modCodeInput.value, 'Código de mods copiado');
 
       async function regenerate(target) {
         const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/tokens/regenerate`, {

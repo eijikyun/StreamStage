@@ -43,7 +43,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     const res = await stub.fetch('https://room/init', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ roomId, title }),
+      body: JSON.stringify({ roomId, title, ownerUserId: uid ?? undefined }),
     });
     const meta = (await res.json()) as RoomMeta;
 
@@ -116,6 +116,26 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     });
   }
 
+  // 3b. Mod join with Google session + 6-char access code: POST /api/rooms/:roomId/mod-join
+  const modJoinMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/mod-join$/i);
+  if (modJoinMatch && request.method === 'POST') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json({ error: 'Debes iniciar sesión con Google primero.' }, { status: 401, headers: securityHeaders() });
+    }
+    const roomId = modJoinMatch[1];
+    const stub = getRoomStub(env, roomId);
+    const res = await stub.fetch('https://room/verify-mod-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: await request.text(),
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
   // 4. Upload media: POST /api/rooms/:roomId/upload
   const uploadMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/upload$/i);
   if (uploadMatch && request.method === 'POST') {
@@ -145,7 +165,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
-    const verifyData = (await verifyRes.json()) as { role: string };
+    const verifyData = (await verifyRes.json()) as { role: string; ownerUserId?: string };
     if (verifyData.role !== 'admin' && verifyData.role !== 'mod') {
       return Response.json({ error: 'Forbidden' }, { status: 403 });
     }
@@ -158,12 +178,13 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
-    // Resolve uploader/session plan limits (defaults to lean Free limits)
+    // Resolve ROOM OWNER's plan first (so mods inherit the streamer's Pro/Founder plan!)
     let effectivePlan: PlanId = 'free';
     const uid = await getSessionUserId(request, env);
-    if (uid) {
+    const planOwnerId = verifyData.ownerUserId || uid;
+    if (planOwnerId) {
       const reg = getRegistryStub(env);
-      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(planOwnerId)}`);
       if (uRes.ok) {
         const uData = (await uRes.json()) as { user?: { plan?: PlanId } };
         if (uData.user?.plan) effectivePlan = uData.user.plan;

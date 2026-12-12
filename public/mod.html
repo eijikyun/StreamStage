@@ -7,8 +7,38 @@
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <link rel="stylesheet" href="/styles.css" />
     <style>
+      .gate-wrap {
+        min-height: calc(100vh - 52px);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 32px 16px;
+      }
+      .gate-card {
+        width: 100%;
+        max-width: 420px;
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 14px;
+        padding: 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        box-shadow: 0 8px 28px rgba(17, 24, 39, 0.06);
+      }
+      .gate-card h1 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+      }
+      .gate-card p {
+        margin: 0;
+        font-size: 13.5px;
+        color: var(--muted);
+        line-height: 1.5;
+      }
       .mod-main {
-        max-width: 1080px;
+        max-width: 1120px;
         margin: 0 auto;
         padding: 24px 20px 48px;
         display: flex;
@@ -44,6 +74,13 @@
         align-items: center;
         justify-content: space-between;
       }
+      .avatar {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--border);
+      }
     </style>
   </head>
   <body>
@@ -55,34 +92,67 @@
         </a>
         <span class="divider-slash">/</span>
         <span id="roomTitle" class="room-name">Moderación</span>
-        <span id="wsStatus" class="status-inline">
+        <span id="wsStatus" class="status-inline" style="display: none">
           <span class="status-dot"></span>
           <span id="wsStatusText">Conectando...</span>
         </span>
       </div>
 
       <div class="topbar-right">
-        <span id="modeText" style="font-size: 12.5px; color: var(--muted)">Modo bandeja</span>
-        <input
-          id="modNameInput"
-          class="input"
-          style="width: 150px; height: 32px; font-size: 12.5px"
-          placeholder="@tu_usuario"
-        />
+        <span id="modeText" style="font-size: 12.5px; color: var(--muted); display: none">Modo bandeja</span>
+        <img id="modAvatar" class="avatar" alt="" style="display: none" />
+        <span id="modUserLabel" style="font-size: 13px; font-weight: 500"></span>
       </div>
     </header>
 
-    <main class="mod-main">
-      <!-- Live canvas only when streamer turns on "Mods en vivo" -->
+    <!-- Gate 1: Google Login Required -->
+    <section id="loginGate" class="gate-wrap" style="display: none">
+      <div class="gate-card">
+        <h1>Acceso de moderador</h1>
+        <p>
+          Por seguridad, inicia sesión con tu cuenta de Google antes de introducir el código de la
+          sala.
+        </p>
+        <a id="modGoogleLoginBtn" class="btn btn-primary" style="height: 40px; width: 100%" href="/api/auth/google">
+          Continuar con Google
+        </a>
+      </div>
+    </section>
+
+    <!-- Gate 2: Streamer 6-char Access Code -->
+    <section id="codeGate" class="gate-wrap" style="display: none">
+      <form id="codeForm" class="gate-card">
+        <h1>Introduce el código de la sala</h1>
+        <p>Pídele al streamer el código de 6 caracteres para entrar como moderador.</p>
+        <input
+          id="codeInput"
+          class="input"
+          maxlength="10"
+          placeholder="Ej. K7P-49X"
+          autocomplete="off"
+          style="text-transform: uppercase; text-align: center; font-size: 18px; font-weight: 600; letter-spacing: 0.14em; height: 46px"
+          required
+        />
+        <button id="codeSubmitBtn" class="btn btn-primary" type="submit" style="height: 40px; width: 100%">
+          Entrar a la sala
+        </button>
+      </form>
+    </section>
+
+    <!-- Authenticated Mod Workspace -->
+    <main id="modWorkspace" class="mod-main" style="display: none">
       <section id="liveStagePanel" class="surface-card" style="display: none">
         <h2 class="surface-title">
           <span>Lienzo en vivo</span>
           <span style="font-size: 12px; font-weight: 400; color: var(--muted)">
-            Arrastra desde la bandeja o mueve los elementos aquí
+            El margen gris queda fuera de cámara en OBS; arrastra hacia el centro blanco para mostrarlo
           </span>
         </h2>
         <div class="stage-container">
-          <div id="modStageCanvas" class="stage-canvas"></div>
+          <div class="stage-desk">
+            <span class="backstage-label">Margen fuera de cámara (invisible en OBS)</span>
+            <div id="modStageCanvas" class="stage-canvas"></div>
+          </div>
         </div>
       </section>
 
@@ -95,7 +165,7 @@
               Arrastra un archivo, haz clic o pulsa Ctrl+V
             </div>
             <div style="font-size: 12.5px; color: var(--muted); margin-top: 6px">
-              PNG, JPG, WebP, GIF, MP4, WebM, MP3, OGG o WAV (máx. 20 MB)
+              Imágenes, GIFs, videos y audios (compresión automática antes de subir)
             </div>
             <input
               id="fileInput"
@@ -139,11 +209,11 @@
 
       const params = new URLSearchParams(location.search);
       const roomId = params.get('room');
-      const token = params.get('token');
+      let modToken = params.get('token') || sessionStorage.getItem(`ss_mod_token_${roomId}`) || '';
 
-      if (!roomId || !token) {
+      if (!roomId) {
         document.body.innerHTML = '<div class="empty-state" style="padding:80px">Enlace de moderación inválido.</div>';
-        throw new Error('Missing room or token');
+        throw new Error('Missing room');
       }
 
       const els = {
@@ -151,7 +221,15 @@
         wsStatus: document.getElementById('wsStatus'),
         wsStatusText: document.getElementById('wsStatusText'),
         modeText: document.getElementById('modeText'),
-        modNameInput: document.getElementById('modNameInput'),
+        modAvatar: document.getElementById('modAvatar'),
+        modUserLabel: document.getElementById('modUserLabel'),
+        loginGate: document.getElementById('loginGate'),
+        modGoogleLoginBtn: document.getElementById('modGoogleLoginBtn'),
+        codeGate: document.getElementById('codeGate'),
+        codeForm: document.getElementById('codeForm'),
+        codeInput: document.getElementById('codeInput'),
+        codeSubmitBtn: document.getElementById('codeSubmitBtn'),
+        modWorkspace: document.getElementById('modWorkspace'),
         liveStagePanel: document.getElementById('liveStagePanel'),
         modStageCanvas: document.getElementById('modStageCanvas'),
         dropzone: document.getElementById('dropzone'),
@@ -162,30 +240,28 @@
         trayCount: document.getElementById('trayCount'),
       };
 
-      els.modNameInput.value = localStorage.getItem('streamstage_mod_name') || '';
-      els.modNameInput.addEventListener('input', () => {
-        localStorage.setItem('streamstage_mod_name', els.modNameInput.value.trim());
-      });
-
-      function getSender() {
-        return els.modNameInput.value.trim().replace(/^@/, '') || 'mod';
-      }
-
+      let currentUser = null;
       let allowModsLive = false;
       let tray = new Map();
+      let socket = null;
+
+      function getSender() {
+        return currentUser?.name || 'mod';
+      }
 
       const stage = new InteractiveStage({
         canvasEl: els.modStageCanvas,
         canEdit: false,
-        onUpdate: (id, patch, commit) => socket.send({ type: 'stage:update', id, patch, commit }),
-        onRemove: (id) => socket.send({ type: 'stage:remove', id }),
-        onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
+        onUpdate: (id, patch, commit) => socket?.send({ type: 'stage:update', id, patch, commit }),
+        onRemove: (id) => socket?.send({ type: 'stage:remove', id }),
+        onDropTrayItem: (trayId, x, y) => socket?.send({ type: 'stage:spawn', trayId, x, y }),
         onDropLocalFile: (file) => handleUpload(file),
       });
 
       function applyModeUI() {
         els.liveStagePanel.style.display = allowModsLive ? 'flex' : 'none';
         stage.setCanEdit(allowModsLive);
+        els.modeText.style.display = 'inline';
         els.modeText.textContent = allowModsLive ? 'Mods en vivo activo' : 'Modo bandeja';
         els.modeText.style.color = allowModsLive ? 'var(--emerald)' : 'var(--muted)';
         renderTray();
@@ -229,9 +305,9 @@
             const sendBtn = document.createElement('button');
             sendBtn.type = 'button';
             sendBtn.className = 'tray-quick-send';
-            sendBtn.title = 'Poner en vivo';
+            sendBtn.title = 'Colocar en margen fuera de cámara';
             sendBtn.textContent = '↗';
-            sendBtn.onclick = () => socket.send({ type: 'stage:spawn', trayId: item.id, x: 50, y: 50 });
+            sendBtn.onclick = () => socket?.send({ type: 'stage:spawn', trayId: item.id });
             preview.appendChild(sendBtn);
           }
 
@@ -248,68 +324,130 @@
       }
 
       async function handleUpload(file) {
+        if (!modToken) return;
         try {
-          showToast('Subiendo...');
-          await uploadMedia({ roomId, token, file, sender: getSender(), autoSpawn: allowModsLive });
-          showToast(allowModsLive ? 'Enviado al directo' : 'Enviado a la bandeja');
+          showToast('Procesando archivo...');
+          await uploadMedia({ roomId, token: modToken, file, sender: getSender(), autoSpawn: allowModsLive });
+          showToast(allowModsLive ? 'Colocado en margen fuera de cámara' : 'Enviado a la bandeja');
         } catch (err) {
-          showToast(err.message, 3200);
+          showToast(err.message, 3500);
         }
       }
 
-      const socket = new RoomSocket({
-        roomId,
-        token,
-        name: getSender(),
-        onStatus: (st) => {
-          if (st === 'revoked') {
-            els.wsStatus.className = 'status-inline warn';
-            els.wsStatusText.textContent = 'Enlace revocado';
-            showToast('El enlace de mods fue rotado. Pide el nuevo enlace.', 5000);
+      function startModSession(token) {
+        modToken = token;
+        sessionStorage.setItem(`ss_mod_token_${roomId}`, token);
+        els.loginGate.style.display = 'none';
+        els.codeGate.style.display = 'none';
+        els.modWorkspace.style.display = 'flex';
+        els.wsStatus.style.display = 'inline-flex';
+
+        socket = new RoomSocket({
+          roomId,
+          token: modToken,
+          name: getSender(),
+          onStatus: (st) => {
+            if (st === 'revoked') {
+              sessionStorage.removeItem(`ss_mod_token_${roomId}`);
+              els.modWorkspace.style.display = 'none';
+              els.codeGate.style.display = 'flex';
+              showToast('El streamer rotó el código. Pide el código nuevo.', 5000);
+              return;
+            }
+            els.wsStatus.className = 'status-inline' + (st === 'connected' ? ' online' : ' warn');
+            els.wsStatusText.textContent = st === 'connected' ? 'Conectado' : 'Reconectando...';
+          },
+          onMessage: (msg) => {
+            switch (msg.type) {
+              case 'sync':
+                els.roomTitle.textContent = msg.title || 'Moderación';
+                allowModsLive = Boolean(msg.settings?.allowModsLive);
+                tray = new Map((msg.tray || []).map((i) => [i.id, i]));
+                stage.setItems(msg.stage || []);
+                applyModeUI();
+                break;
+              case 'tray:added':
+                tray.set(msg.item.id, msg.item);
+                renderTray();
+                break;
+              case 'tray:removed':
+                tray.delete(msg.id);
+                renderTray();
+                break;
+              case 'tray:cleared':
+                tray.clear();
+                renderTray();
+                break;
+              case 'stage:added':
+              case 'stage:updated':
+                stage.upsertItem(msg.item);
+                break;
+              case 'stage:removed':
+                stage.removeItem(msg.id);
+                break;
+              case 'room:settings':
+                allowModsLive = Boolean(msg.settings?.allowModsLive);
+                if (msg.stage) stage.setItems(msg.stage);
+                applyModeUI();
+                break;
+              case 'room:panic':
+                stage.clearAll();
+                showToast('El streamer limpió la pantalla');
+                break;
+            }
+          },
+        });
+      }
+
+      async function bootstrap() {
+        const res = await fetch('/api/auth/me');
+        const data = await res.json();
+
+        if (!data.authenticated || !data.user) {
+          const returnUrl = `/mod?room=${encodeURIComponent(roomId)}`;
+          els.modGoogleLoginBtn.href = `/api/auth/google?returnTo=${encodeURIComponent(returnUrl)}`;
+          els.loginGate.style.display = 'flex';
+          return;
+        }
+
+        currentUser = data.user;
+        els.modUserLabel.textContent = currentUser.name;
+        if (currentUser.avatarUrl) {
+          els.modAvatar.src = currentUser.avatarUrl;
+          els.modAvatar.style.display = 'block';
+        }
+
+        // If we already have a valid token in sessionStorage, verify it
+        if (modToken) {
+          const v = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(modToken)}`);
+          if (v.ok) {
+            startModSession(modToken);
             return;
           }
-          els.wsStatus.className = 'status-inline' + (st === 'connected' ? ' online' : ' warn');
-          els.wsStatusText.textContent = st === 'connected' ? 'Conectado' : 'Reconectando...';
-        },
-        onMessage: (msg) => {
-          switch (msg.type) {
-            case 'sync':
-              els.roomTitle.textContent = msg.title || 'Moderación';
-              allowModsLive = Boolean(msg.settings?.allowModsLive);
-              tray = new Map((msg.tray || []).map((i) => [i.id, i]));
-              stage.setItems(msg.stage || []);
-              applyModeUI();
-              break;
-            case 'tray:added':
-              tray.set(msg.item.id, msg.item);
-              renderTray();
-              break;
-            case 'tray:removed':
-              tray.delete(msg.id);
-              renderTray();
-              break;
-            case 'tray:cleared':
-              tray.clear();
-              renderTray();
-              break;
-            case 'stage:added':
-            case 'stage:updated':
-              stage.upsertItem(msg.item);
-              break;
-            case 'stage:removed':
-              stage.removeItem(msg.id);
-              break;
-            case 'room:settings':
-              allowModsLive = Boolean(msg.settings?.allowModsLive);
-              if (msg.stage) stage.setItems(msg.stage);
-              applyModeUI();
-              break;
-            case 'room:panic':
-              stage.clearAll();
-              showToast('El streamer limpió la pantalla');
-              break;
-          }
-        },
+          sessionStorage.removeItem(`ss_mod_token_${roomId}`);
+          modToken = '';
+        }
+
+        els.codeGate.style.display = 'flex';
+        els.codeInput.focus();
+      }
+
+      els.codeForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        els.codeSubmitBtn.disabled = true;
+        try {
+          const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/mod-join`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: els.codeInput.value.trim() }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Código incorrecto');
+          startModSession(data.modToken);
+        } catch (err) {
+          showToast(err.message, 3200);
+          els.codeSubmitBtn.disabled = false;
+        }
       });
 
       els.dropzone.onclick = () => els.fileInput.click();
@@ -332,6 +470,7 @@
       });
 
       window.addEventListener('paste', (e) => {
+        if (!modToken) return;
         const items = e.clipboardData?.items;
         if (!items) return;
         for (const it of items) {
@@ -346,20 +485,21 @@
       });
 
       els.sendTextBtn.addEventListener('click', async () => {
+        if (!modToken) return;
         const text = els.textInput.value.trim();
         if (!text) return;
         els.textInput.value = '';
         try {
           await sendTextMeme({
             roomId,
-            token,
+            token: modToken,
             text,
             sender: getSender(),
             textColor: '#ffffff',
             bgColor: '#111827',
             autoSpawn: allowModsLive,
           });
-          showToast(allowModsLive ? 'Texto en vivo' : 'Texto enviado a la bandeja');
+          showToast(allowModsLive ? 'Colocado en margen fuera de cámara' : 'Texto enviado a la bandeja');
         } catch (err) {
           showToast(err.message);
         }
@@ -368,6 +508,8 @@
       els.textInput.addEventListener('keydown', (e) => {
         if (e.key === 'Enter') els.sendTextBtn.click();
       });
+
+      bootstrap();
     </script>
   </body>
 </html>

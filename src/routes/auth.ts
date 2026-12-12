@@ -54,6 +54,8 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     const state = generateToken(16);
     const { verifier, challenge } = await createPkcePair();
     const redirectUri = `${url.origin}/api/auth/google/callback`;
+    const rawReturn = url.searchParams.get('returnTo') || '/dashboard';
+    const returnTo = rawReturn.startsWith('/') && !rawReturn.startsWith('//') ? rawReturn : '/dashboard';
 
     const googleAuthUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
     googleAuthUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
@@ -65,7 +67,7 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     googleAuthUrl.searchParams.set('code_challenge_method', 'S256');
     googleAuthUrl.searchParams.set('prompt', 'select_account');
 
-    const tmpCookie = buildCookie(OAUTH_COOKIE, JSON.stringify({ state, verifier }), 600, isHttps);
+    const tmpCookie = buildCookie(OAUTH_COOKIE, JSON.stringify({ state, verifier, returnTo }), 600, isHttps);
     return new Response(null, {
       status: 302,
       headers: {
@@ -84,7 +86,7 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     const code = url.searchParams.get('code');
     const state = url.searchParams.get('state');
     const cookies = parseCookies(request);
-    let stored: { state: string; verifier: string } | null = null;
+    let stored: { state: string; verifier: string; returnTo?: string } | null = null;
     try {
       stored = cookies[OAUTH_COOKIE] ? JSON.parse(cookies[OAUTH_COOKIE]) : null;
     } catch {
@@ -150,7 +152,8 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
       env
     );
 
-    const headers = new Headers({ Location: `${url.origin}/dashboard` });
+    const nextPath = stored.returnTo && stored.returnTo.startsWith('/') ? stored.returnTo : '/dashboard';
+    const headers = new Headers({ Location: `${url.origin}${nextPath}` });
     headers.append('Set-Cookie', buildCookie(SESSION_COOKIE, sessionJwt, 30 * 24 * 3600, isHttps));
     headers.append('Set-Cookie', buildCookie(OAUTH_COOKIE, '', 0, isHttps));
 

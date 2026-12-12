@@ -311,29 +311,56 @@ button, input, select {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 12px;
-  min-height: 240px;
+  gap: 10px;
+  min-height: 260px;
+}
+
+/* Gray off-screen backstage desk surrounding the live 16:9 frame */
+.stage-desk {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 260px;
+  background: #e9ecf1;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5% 11%;
+  overflow: hidden;
+  user-select: none;
+}
+
+.backstage-label {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  font-size: 11px;
+  font-weight: 500;
+  color: #64748b;
+  pointer-events: none;
 }
 
 .stage-canvas {
   position: relative;
   width: 100%;
-  max-width: calc((100vh - 175px) * (16 / 9));
+  max-width: calc((100vh - 250px) * (16 / 9));
   aspect-ratio: 16 / 9;
   background-color: #ffffff;
   background-image: radial-gradient(#d1d5db 1px, transparent 1px);
   background-size: 20px 20px;
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  overflow: hidden;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 6px;
+  overflow: visible;
   user-select: none;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(17, 24, 39, 0.04);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05), 0 12px 32px rgba(17, 24, 39, 0.08);
   transition: border-color 0.15s, box-shadow 0.15s;
 }
 
 .stage-canvas.drag-over {
   border-color: var(--select-blue);
-  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
 }
 
 .stage-footer-meta {
