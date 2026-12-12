@@ -38,7 +38,9 @@ export default {
       pathname === '/dashboard' ||
       pathname === '/studio' ||
       pathname === '/mod' ||
-      pathname === '/overlay'
+      pathname === '/overlay' ||
+      pathname === '/privacidad' ||
+      pathname === '/terminos'
     ) {
       const rewritten = new URL(request.url);
       rewritten.pathname = `${pathname}.html`;
