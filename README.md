@@ -1,8 +1,8 @@
-<p align="center">
-  <img src="./public/og-image.jpg" alt="StreamStage banner" width="100%" />
+﻿<p align="center">
+  <img src="./public/og-image.jpg" alt="StreamTray banner" width="100%" />
 </p>
 
-# StreamStage
+# StreamTray
 
 Plataforma en tiempo real para que streamers y moderadores arrastren imágenes, GIFs, videos, audios y textos sobre una única Fuente de Navegador transparente en **OBS Studio**.
 

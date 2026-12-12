@@ -1,17 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
-  <!-- Stage outer frame with crisp cutout for overlapping media layer -->
+  <!-- Upper-left Ink Charcoal ribbon of the interlocking S monogram -->
   <path
-    d="M27 21H17C13.6863 21 11 23.6863 11 27V44C11 47.3137 13.6863 50 17 50H37C40.3137 50 43 47.3137 43 44V39"
-    stroke="#111827"
-    stroke-width="6"
-    stroke-linecap="butt"
-    stroke-linejoin="round"
+    d="M20 12H46C46 18.6274 40.6274 24 34 24H23C21.3431 24 20 25.3431 20 27C20 28.6569 21.3431 30 23 30H34C36.7614 30 39 32.2386 39 35V38H22C14.268 38 8 31.732 8 24C8 17.3726 13.3726 12 20 12Z"
+    fill="#111827"
   />
-  <!-- Floating dragged media layer -->
-  <rect x="28" y="12" width="26" height="20" rx="6" fill="#5B4BFF" />
-  <!-- Crisp play triangle -->
+  <!-- Lower-right Electric Indigo ribbon interlocking cleanly -->
   <path
-    d="M38.2 18.2C38.2 17.4 39.08 16.92 39.75 17.35L45.15 20.85C45.76 21.24 45.76 22.14 45.15 22.53L39.75 26.03C39.08 26.46 38.2 25.98 38.2 25.18V18.2Z"
-    fill="#FFFFFF"
+    d="M44 52H18C18 45.3726 23.3726 40 30 40H41C42.6569 40 44 38.6569 44 37C44 35.3431 42.6569 34 41 34H30C27.2386 34 25 31.7614 25 29V26H42C49.732 26 56 32.268 56 40C56 46.6274 50.6274 52 44 52Z"
+    fill="#5B4BFF"
   />
 </svg>

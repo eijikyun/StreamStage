@@ -1,4 +1,4 @@
-# Despliegue, Seguridad y Migración a R2
+﻿# Despliegue, Seguridad y Migración a R2
 
 ## 1. Desarrollo local (sin cuenta de Cloudflare)
 
@@ -42,17 +42,17 @@ Cuando quieras habilitar videos hasta 20 MB y biblioteca permanente Pro:
 
 1. **Activa R2** en el dashboard de Cloudflare y crea el bucket:
    ```bash
-   npx wrangler r2 bucket create streamstage-media
+   npx wrangler r2 bucket create streamtray-media
    ```
 2. **Configura autolimpieza a 24 h (gratis):**
-   - En Cloudflare Dashboard → **R2 → `streamstage-media` → Settings → Object lifecycle rules**.
+   - En Cloudflare Dashboard → **R2 → `streamtray-media` → Settings → Object lifecycle rules**.
    - Crea una regla con prefijo `rooms/` que elimine objetos automáticamente tras **1 día (24 horas)**.
    - Para el Plan Pro, los archivos permanentes usarán el prefijo `library/` (fuera de esa regla).
 3. **Añade el binding en `wrangler.toml`:**
    ```toml
    [[r2_buckets]]
    binding = "MEDIA_BUCKET"
-   bucket_name = "streamstage-media"
+   bucket_name = "streamtray-media"
    ```
 4. **Activa el QuotaGuard en código** antes de abrir registros públicos:
    - Tope duro en código al **70% de almacenamiento (7 GB)** y **50% de operaciones (500k Class A / 5M Class B al mes)**.

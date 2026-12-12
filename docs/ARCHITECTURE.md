@@ -1,13 +1,13 @@
-# Arquitectura Modular — StreamStage
+﻿# Arquitectura Modular — StreamTray
 
-StreamStage está diseñado con separación estricta por módulos para que **cualquier pieza pueda actualizarse, probarse o reemplazarse** (almacenamiento, autenticación, pagos, reglas de planes o interfaz) sin tocar el resto del sistema.
+StreamTray está diseñado con separación estricta por módulos para que **cualquier pieza pueda actualizarse, probarse o reemplazarse** (almacenamiento, autenticación, pagos, reglas de planes o interfaz) sin tocar el resto del sistema.
 
 ---
 
 ## 1. Mapa de módulos
 
 ```text
-StreamStage/
+StreamTray/
 ├── src/
 │   ├── index.ts                 # Entrypoint del Worker (enrutamiento limpio)
 │   ├── types.ts                 # Contratos y tipos compartidos

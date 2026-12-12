@@ -1,6 +1,6 @@
-# Evaluación de Costos, Prueba Segura y Modelo de Monetización
+﻿# Evaluación de Costos, Prueba Segura y Modelo de Monetización
 
-Este documento evalúa cuánto cuesta operar **StreamStage** en Cloudflare desde 10 hasta 10.000 streamers, cómo diseñar una **versión de prueba/gratis que nunca genere pérdidas** y en qué punto el negocio se paga solo y escala con márgenes altos (>85%).
+Este documento evalúa cuánto cuesta operar **StreamTray** en Cloudflare desde 10 hasta 10.000 streamers, cómo diseñar una **versión de prueba/gratis que nunca genere pérdidas** y en qué punto el negocio se paga solo y escala con márgenes altos (>85%).
 
 ---
 

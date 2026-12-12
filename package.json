@@ -1,5 +1,5 @@
-{
-  "name": "streamstage",
+﻿{
+  "name": "streamtray",
   "version": "0.1.0",
   "private": true,
   "description": "Open-source real-time drag-and-drop overlay platform for streamers and moderators on Cloudflare Workers + Durable Objects + R2.",
