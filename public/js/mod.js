@@ -54,6 +54,7 @@ const els = {
   codeSubmitBtn: document.getElementById('codeSubmitBtn'),
   modWorkspace: document.getElementById('modWorkspace'),
   liveStagePanel: document.getElementById('liveStagePanel'),
+  stageHint: document.getElementById('stageHint'),
   modStageCanvas: document.getElementById('modStageCanvas'),
   dropzone: document.getElementById('dropzone'),
   fileInput: document.getElementById('fileInput'),
@@ -143,15 +144,29 @@ const stage = new InteractiveStage({
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
 });
 
+// What this mod sent that waits for the streamer's approval (only they see it)
+let pending = new Map();
+
+function canMoveLive() {
+  return allowModsLive && modLevel !== 'modbeginner';
+}
+
 function applyModeUI() {
-  const canMoveLive = allowModsLive && modLevel !== 'modbeginner';
-  els.liveStagePanel.style.display = canMoveLive ? 'flex' : 'none';
-  stage.setCanEdit(canMoveLive);
+  const canMove = canMoveLive();
+  // Everyone sees the canvas; it is greyed out and view-only when this mod can't move things
+  els.liveStagePanel.style.display = 'flex';
+  els.liveStagePanel.classList.toggle('stage-readonly', !canMove);
+  els.stageHint.textContent = canMove
+    ? 'El margen gris queda fuera de cámara en OBS; arrastra hacia el centro blanco para mostrarlo'
+    : modLevel === 'modbeginner'
+      ? 'Solo vista: lo que envíes aparece cuando el streamer lo aprueba'
+      : 'Solo vista: el streamer no ha activado Mods en vivo';
+  stage.setCanEdit(canMove);
   els.roleBadge.style.display = 'inline-flex';
   els.roleBadge.replaceChildren(modLevelBadge(modLevel));
   els.modeText.style.display = 'inline';
-  els.modeText.textContent = canMoveLive ? 'Mods en vivo activo' : 'Modo bandeja';
-  els.modeText.style.color = canMoveLive ? 'var(--emerald)' : 'var(--muted)';
+  els.modeText.textContent = canMove ? 'Mods en vivo activo' : allowModsLive ? 'Solo vista' : 'Modo bandeja';
+  els.modeText.style.color = canMove ? 'var(--emerald)' : 'var(--muted)';
 
   const info = modLevelInfo(modLevel);
   els.permHint.textContent = `${info.label}: ${info.hint}`;
@@ -159,7 +174,11 @@ function applyModeUI() {
 }
 
 function renderTray() {
-  const list = Array.from(tray.values()).reverse();
+  const canMove = canMoveLive();
+  const list = [
+    ...Array.from(pending.values()).reverse().map((item) => ({ item, isPending: true })),
+    ...Array.from(tray.values()).reverse().map((item) => ({ item, isPending: false })),
+  ];
   els.trayCount.textContent = String(list.length);
   els.trayList.innerHTML = '';
 
@@ -168,12 +187,12 @@ function renderTray() {
     return;
   }
 
-  for (const item of list) {
+  for (const { item, isPending } of list) {
     const card = document.createElement('div');
-    card.className = 'tray-card';
-    card.draggable = allowModsLive;
+    card.className = isPending ? 'tray-card tray-card-pending' : 'tray-card';
+    card.draggable = canMove && !isPending;
     card.addEventListener('dragstart', (e) => {
-      if (!allowModsLive) return;
+      if (!canMove || isPending) return;
       e.dataTransfer.setData('text/x-streamstage-tray', item.id);
     });
 
@@ -192,7 +211,7 @@ function renderTray() {
       preview.textContent = item.text || item.name;
     }
 
-    if (allowModsLive) {
+    if (canMove && !isPending) {
       const sendBtn = document.createElement('button');
       sendBtn.type = 'button';
       sendBtn.className = 'tray-quick-send';
@@ -208,6 +227,12 @@ function renderTray() {
     sender.className = 'tray-sender';
     sender.textContent = item.sender.startsWith('@') ? item.sender : `@${item.sender}`;
     footer.append(sender);
+    if (isPending) {
+      const tag = document.createElement('span');
+      tag.className = 'pending-tag';
+      tag.textContent = 'Esperando aprobación';
+      footer.append(tag);
+    }
 
     card.append(preview, footer);
     els.trayList.append(card);
@@ -220,6 +245,8 @@ async function handleUpload(file) {
     showToast('Procesando archivo...');
     const res = await uploadMedia({ roomId, token: modToken, file, sender: getSender(), autoSpawn: allowModsLive && modLevel !== 'modbeginner' });
     if (res.queued) {
+      if (res.item) pending.set(res.item.id, res.item);
+      renderTray();
       showToast('Enviado a la cola de aprobación del streamer', 3200);
     } else {
       showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Enviado a la bandeja');
@@ -276,10 +303,17 @@ function startModSession(token) {
           modLevel = msg.modLevel || 'modbeginner';
           allowModsLive = Boolean(msg.settings?.allowModsLive);
           tray = new Map((msg.tray || []).map((i) => [i.id, i]));
+          pending = new Map((msg.myPending || []).map((i) => [i.id, i]));
           stage.setItems(msg.stage || []);
           applyModeUI();
           if (msg.previewActive) {
             socket?.send({ type: 'rtc:request_offer' });
+          }
+          break;
+        case 'queue:resolved':
+          if (pending.delete(msg.id)) {
+            renderTray();
+            showToast(msg.approved ? 'El streamer aprobó tu envío' : 'El streamer descartó tu envío', 2800);
           }
           break;
         case 'mod:level':
@@ -467,6 +501,8 @@ els.sendTextBtn.addEventListener('click', async () => {
       autoSpawn: allowModsLive && modLevel !== 'modbeginner',
     });
     if (res.queued) {
+      if (res.item) pending.set(res.item.id, res.item);
+      renderTray();
       showToast('Texto enviado a la cola de aprobación', 3000);
     } else {
       showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Texto enviado a la bandeja');

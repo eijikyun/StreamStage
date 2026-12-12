@@ -76,6 +76,8 @@ export class StreamRoom extends DurableObject<Env> {
   private stage: Map<string, StageItem> = new Map();
   private tray: Map<string, TrayItem> = new Map();
   private approvalQueue: Map<string, TrayItem> = new Map();
+  /** Who sent each queued item (id -> mod email), so only they see it as pending. Never broadcast. */
+  private queueOwners: Map<string, string> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
   private allowedMods: Map<string, ModLevel> = new Map();
   private modIndexChecked = false;
@@ -184,7 +186,7 @@ export class StreamRoom extends DurableObject<Env> {
       await this.backfillModIndex();
       return;
     }
-    const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ] = await Promise.all([
+    const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ, queueOwnersArr] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
       this.ctx.storage.get<StageItem[]>('stage'),
@@ -193,12 +195,14 @@ export class StreamRoom extends DurableObject<Env> {
       this.ctx.storage.get<ScheduledAlert[]>('alerts'),
       this.ctx.storage.get<Array<string | ModEntry>>('allowedMods'),
       this.ctx.storage.get<number>('topZ'),
+      this.ctx.storage.get<Array<[string, string]>>('queueOwners'),
     ]);
     this.meta = meta ?? null;
     this.settings = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS };
     this.stage = new Map((stageArr ?? []).map((item) => [item.id, item]));
     this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
     this.approvalQueue = new Map((queueArr ?? []).map((item) => [item.id, item]));
+    this.queueOwners = new Map((queueOwnersArr ?? []).filter(([id]) => this.approvalQueue.has(id)));
     this.alerts = new Map((alertsArr ?? []).map((a) => [a.id, a]));
     this.allowedMods = new Map();
     for (const entry of allowedModsRaw ?? []) {
@@ -308,12 +312,33 @@ export class StreamRoom extends DurableObject<Env> {
     return this.allowedMods.get(norm) ?? null;
   }
 
+  /** Tells the mod who sent a queued item that it was approved or discarded. */
+  private resolveQueued(id: string, approved: boolean): void {
+    const email = this.queueOwners.get(id);
+    if (!email) return;
+    this.queueOwners.delete(id);
+    for (const sock of this.ctx.getWebSockets('mod')) {
+      const a = sock.deserializeAttachment() as WsAttachment | null;
+      if (a?.email?.toLowerCase() === email) {
+        try { sock.send(JSON.stringify({ type: 'queue:resolved', id, approved })); } catch {}
+      }
+    }
+  }
+
+  /** Items this mod sent that still wait for the streamer's approval. */
+  private pendingFor(email: string | undefined): TrayItem[] {
+    if (!email) return [];
+    const norm = email.toLowerCase();
+    return Array.from(this.approvalQueue.values()).filter((i) => this.queueOwners.get(i.id) === norm);
+  }
+
   private async persistState(): Promise<void> {
     await this.ctx.storage.put({
       settings: this.settings,
       stage: Array.from(this.stage.values()),
       tray: Array.from(this.tray.values()),
       approvalQueue: Array.from(this.approvalQueue.values()),
+      queueOwners: Array.from(this.queueOwners.entries()),
       alerts: Array.from(this.alerts.values()),
       allowedMods: this.getAllowedModsList(),
       topZ: this.topZ,
@@ -459,6 +484,7 @@ export class StreamRoom extends DurableObject<Env> {
     for (const [id, item] of this.approvalQueue) {
       if (item.r2Key && keys.has(item.r2Key)) {
         this.approvalQueue.delete(id);
+        this.resolveQueued(id, false);
         this.broadcast({ type: 'queue:removed', id }, ['admin']);
         changed = true;
       }
@@ -638,6 +664,7 @@ export class StreamRoom extends DurableObject<Env> {
           stage: Array.from(this.stage.values()),
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
           queue: role === 'admin' ? Array.from(this.approvalQueue.values()) : [],
+          myPending: role === 'mod' ? this.pendingFor(attachment.email) : [],
           alerts: role === 'admin' ? Array.from(this.alerts.values()) : [],
           allowedMods: role === 'admin' ? this.getAllowedModsList() : [],
           previewActive: this.previewActive,
@@ -737,6 +764,7 @@ export class StreamRoom extends DurableObject<Env> {
       this.stage.clear();
       this.tray.clear();
       this.approvalQueue.clear();
+      this.queueOwners.clear();
       this.alerts.clear();
       this.allowedMods.clear();
       return Response.json({ ok: true });
@@ -876,9 +904,13 @@ export class StreamRoom extends DurableObject<Env> {
       if (requiresApproval) {
         if (this.approvalQueue.size >= 40) {
           const oldestKey = this.approvalQueue.keys().next().value;
-          if (oldestKey) this.approvalQueue.delete(oldestKey);
+          if (oldestKey) {
+            this.approvalQueue.delete(oldestKey);
+            this.resolveQueued(oldestKey, false);
+          }
         }
         this.approvalQueue.set(body.item.id, body.item);
+        if (role === 'mod' && body.email) this.queueOwners.set(body.item.id, body.email.trim().toLowerCase());
         await this.persistState();
         this.broadcast({ type: 'queue:added', item: body.item }, ['admin']);
         return Response.json({ ok: true, queued: true, item: body.item });
@@ -1275,6 +1307,7 @@ export class StreamRoom extends DurableObject<Env> {
         const item = this.approvalQueue.get(id);
         if (!item) return;
         this.approvalQueue.delete(id);
+        this.resolveQueued(id, true);
         this.tray.set(item.id, item);
 
         let spawned: StageItem | null = null;
@@ -1298,6 +1331,7 @@ export class StreamRoom extends DurableObject<Env> {
         const id = String(msg.id ?? '');
         if (!this.approvalQueue.has(id)) return;
         this.approvalQueue.delete(id);
+        this.resolveQueued(id, false);
         await this.persistState();
         this.broadcast({ type: 'queue:removed', id }, ['admin']);
         break;

@@ -1008,3 +1008,29 @@ button, input, select {
   font-size: 11.5px;
   min-width: 96px;
 }
+
+/* Mod page: canvas the mod can watch but not move (greyed out, no pointer actions) */
+.stage-readonly .stage-container {
+  filter: grayscale(1);
+  opacity: 0.6;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Something this mod sent that waits for the streamer's approval */
+.tray-card-pending {
+  opacity: 0.55;
+  filter: grayscale(1);
+  border-style: dashed;
+  cursor: default;
+}
+.tray-card-pending:hover {
+  transform: none;
+  box-shadow: none;
+}
+.pending-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  white-space: nowrap;
+}
