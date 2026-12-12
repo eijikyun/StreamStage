@@ -1,0 +1,580 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StreamStage: Studio</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/">
+          <img src="/logo.svg" alt="StreamStage" />
+          <span>StreamStage</span>
+        </a>
+        <span class="divider-slash">/</span>
+        <span id="roomTitle" class="room-name">Sala Principal</span>
+        <span id="obsStatus" class="status-inline">
+          <span class="status-dot"></span>
+          <span id="obsStatusText">OBS desconectado</span>
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <label class="toggle" title="Permite a tus mods arrastrar y mover elementos directo en el lienzo">
+          <input id="allowModsToggle" type="checkbox" />
+          <span>Mods en vivo</span>
+        </label>
+
+        <button id="shareBtn" class="btn btn-primary" type="button">Compartir</button>
+
+        <button
+          id="panicBtn"
+          class="btn btn-danger-soft btn-icon"
+          type="button"
+          title="Limpiar pantalla y mutear todo (Ctrl+Shift+X)"
+          aria-label="Limpiar todo"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            <line x1="12" y1="2" x2="12" y2="12" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="studio-shell">
+      <section class="stage-workspace">
+        <div class="stage-topbar-subtle">
+          <div id="selectionControls" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <span style="font-size: 12.5px; color: var(--muted)">
+              Arrastra desde la bandeja o pega con Ctrl+V
+            </span>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 6px">
+            <button id="camGuideBtn" class="btn btn-ghost btn-sm" type="button" title="Mostrar u ocultar guía de cámara">
+              Guía cámara
+            </button>
+            <button id="muteAllBtn" class="btn btn-ghost btn-sm" type="button" title="Mutear todo el audio del overlay">
+              Audio activo
+            </button>
+            <select
+              id="defaultDuration"
+              class="input"
+              title="Duración automática en pantalla"
+              style="width: auto; height: 28px; padding: 0 8px; font-size: 12px"
+            >
+              <option value="0">Sin límite</option>
+              <option value="5">5 s</option>
+              <option value="10">10 s</option>
+              <option value="20">20 s</option>
+              <option value="60">60 s</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="stage-container">
+          <div id="stageCanvas" class="stage-canvas">
+            <div id="camGuide" class="cam-guide" style="display: none">Cámara</div>
+          </div>
+          <div class="stage-footer-meta">
+            <span class="resolution-chip">1920 × 1080</span>
+            <span id="modPresence" style="font-size: 12px; color: var(--muted); display: none"></span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="sidebar">
+        <div class="sidebar-header">
+          <h2 class="sidebar-title">
+            Bandeja <span id="trayCount" class="count-pill">0</span>
+          </h2>
+          <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="display: none">
+            Vaciar
+          </button>
+        </div>
+
+        <div id="trayList" class="tray-list">
+          <div class="empty-state">
+            Sin elementos en bandeja.<br />
+            Comparte el enlace de mods o suelta un archivo aquí.
+          </div>
+        </div>
+
+        <div class="quick-composer">
+          <div class="composer-box">
+            <input
+              id="quickText"
+              type="text"
+              maxlength="200"
+              placeholder="Escribe un texto o pega una imagen..."
+            />
+            <label
+              class="btn btn-ghost btn-icon btn-sm"
+              title="Subir imagen, GIF, video o audio"
+              style="cursor: pointer"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="3" width="18" height="18" rx="3" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+              <input
+                id="localFileInput"
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/ogg,audio/wav"
+                hidden
+              />
+            </label>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <!-- Modal: Compartir enlaces -->
+    <div id="shareModal" class="modal-backdrop">
+      <div class="modal">
+        <div style="display: flex; align-items: center; justify-content: space-between">
+          <h3>Enlaces de la sala</h3>
+          <button id="closeModalBtn" class="btn btn-ghost btn-icon btn-sm" type="button">✕</button>
+        </div>
+
+        <div>
+          <label class="field-label">Fuente de navegador para OBS (1920 × 1080), privada</label>
+          <div class="copy-row">
+            <input id="obsUrlInput" class="input" readonly />
+            <button id="copyObsBtn" class="btn btn-primary" type="button">Copiar</button>
+            <button id="regenObsBtn" class="btn btn-danger-soft" type="button" title="Invalida el enlace anterior">Rotar</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="field-label">Enlace para moderadores</label>
+          <div class="copy-row">
+            <input id="modUrlInput" class="input" readonly />
+            <button id="copyModBtn" class="btn btn-primary" type="button">Copiar</button>
+            <button id="regenModBtn" class="btn btn-danger-soft" type="button" title="Expulsa mods actuales y genera un nuevo enlace">Rotar</button>
+          </div>
+        </div>
+
+        <div style="font-size: 12px; color: var(--muted); line-height: 1.5; background: var(--bg); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border)">
+          Puedes incrustar este panel dentro de OBS en <b>Paneles → Paneles de navegador personalizados</b> usando la URL actual de esta pestaña.
+        </div>
+      </div>
+    </div>
+
+    <script type="module">
+      import {
+        InteractiveStage,
+        RoomSocket,
+        copyText,
+        sendTextMeme,
+        showToast,
+        uploadMedia,
+      } from '/shared.js';
+
+      const params = new URLSearchParams(location.search);
+      const roomId = params.get('room');
+      const token = params.get('token');
+
+      if (!roomId || !token) {
+        location.href = '/';
+      }
+
+      let tokens = null;
+      let settings = { allowModsLive: false, mutedAll: false, defaultDurationSec: 0 };
+      let tray = new Map();
+      let showCamGuide = false;
+
+      const els = {
+        roomTitle: document.getElementById('roomTitle'),
+        obsStatus: document.getElementById('obsStatus'),
+        obsStatusText: document.getElementById('obsStatusText'),
+        modPresence: document.getElementById('modPresence'),
+        allowModsToggle: document.getElementById('allowModsToggle'),
+        camGuideBtn: document.getElementById('camGuideBtn'),
+        camGuide: document.getElementById('camGuide'),
+        stageCanvas: document.getElementById('stageCanvas'),
+        selectionControls: document.getElementById('selectionControls'),
+        muteAllBtn: document.getElementById('muteAllBtn'),
+        defaultDuration: document.getElementById('defaultDuration'),
+        trayList: document.getElementById('trayList'),
+        trayCount: document.getElementById('trayCount'),
+        clearTrayBtn: document.getElementById('clearTrayBtn'),
+        quickText: document.getElementById('quickText'),
+        localFileInput: document.getElementById('localFileInput'),
+        shareBtn: document.getElementById('shareBtn'),
+        panicBtn: document.getElementById('panicBtn'),
+        shareModal: document.getElementById('shareModal'),
+        closeModalBtn: document.getElementById('closeModalBtn'),
+        obsUrlInput: document.getElementById('obsUrlInput'),
+        modUrlInput: document.getElementById('modUrlInput'),
+        copyObsBtn: document.getElementById('copyObsBtn'),
+        copyModBtn: document.getElementById('copyModBtn'),
+        regenObsBtn: document.getElementById('regenObsBtn'),
+        regenModBtn: document.getElementById('regenModBtn'),
+      };
+
+      async function initAuth() {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(token)}`);
+        if (!res.ok) {
+          location.href = '/';
+          return false;
+        }
+        const data = await res.json();
+        if (data.role !== 'admin') {
+          location.href = '/';
+          return false;
+        }
+        tokens = data.tokens;
+        els.roomTitle.textContent = data.title || 'Sala Principal';
+        updateShareInputs();
+        return true;
+      }
+
+      function updateShareInputs() {
+        if (!tokens) return;
+        const base = location.origin;
+        els.obsUrlInput.value = `${base}/overlay?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(tokens.overlayToken)}`;
+        els.modUrlInput.value = `${base}/mod?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(tokens.modToken)}`;
+      }
+
+      const stage = new InteractiveStage({
+        canvasEl: els.stageCanvas,
+        canEdit: true,
+        onUpdate: (id, patch, commit) => socket.send({ type: 'stage:update', id, patch, commit }),
+        onRemove: (id) => socket.send({ type: 'stage:remove', id }),
+        onSelect: (item) => renderSelectionBar(item),
+        onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
+        onDropLocalFile: async (file) => handleUpload(file, true),
+      });
+
+      function renderSelectionBar(item) {
+        if (!item) {
+          els.selectionControls.innerHTML =
+            '<span style="font-size:12.5px;color:var(--muted)">Arrastra desde la bandeja o pega con Ctrl+V</span>';
+          return;
+        }
+        els.selectionControls.innerHTML = '';
+
+        const name = document.createElement('span');
+        name.style.fontSize = '12.5px';
+        name.style.fontWeight = '500';
+        name.style.color = 'var(--text)';
+        name.textContent = item.name;
+
+        const frontBtn = document.createElement('button');
+        frontBtn.className = 'btn btn-sm';
+        frontBtn.textContent = 'Al frente';
+        frontBtn.onclick = () => socket.send({ type: 'stage:update', id: item.id, patch: { zIndex: -1 }, commit: true });
+
+        const timerBtn = document.createElement('button');
+        timerBtn.className = 'btn btn-sm';
+        timerBtn.textContent = '10 s';
+        timerBtn.title = 'Ocultar automáticamente en 10 segundos';
+        timerBtn.onclick = () => {
+          socket.send({ type: 'stage:update', id: item.id, patch: {}, durationSec: 10, commit: true });
+          showToast('Se ocultará en 10 segundos');
+        };
+
+        els.selectionControls.append(name, frontBtn, timerBtn);
+
+        if (item.kind === 'video' || item.kind === 'audio') {
+          const muteBtn = document.createElement('button');
+          muteBtn.className = 'btn btn-sm';
+          muteBtn.textContent = item.muted ? 'Activar audio' : 'Mutear';
+          muteBtn.onclick = () =>
+            socket.send({ type: 'stage:update', id: item.id, patch: { muted: !item.muted }, commit: true });
+
+          const vol = document.createElement('input');
+          vol.type = 'range';
+          vol.min = '0';
+          vol.max = '1';
+          vol.step = '0.05';
+          vol.value = String(item.volume ?? 0.8);
+          vol.style.width = '72px';
+          vol.oninput = () =>
+            socket.send({ type: 'stage:update', id: item.id, patch: { volume: Number(vol.value) }, commit: false });
+          vol.onchange = () =>
+            socket.send({ type: 'stage:update', id: item.id, patch: { volume: Number(vol.value) }, commit: true });
+          els.selectionControls.append(muteBtn, vol);
+        }
+
+        const delBtn = document.createElement('button');
+        delBtn.className = 'btn btn-danger-soft btn-sm';
+        delBtn.textContent = 'Quitar';
+        delBtn.onclick = () => socket.send({ type: 'stage:remove', id: item.id });
+        els.selectionControls.append(delBtn);
+      }
+
+      function renderTray() {
+        const list = Array.from(tray.values()).reverse();
+        els.trayCount.textContent = String(list.length);
+        els.clearTrayBtn.style.display = list.length ? 'inline-flex' : 'none';
+        els.trayList.innerHTML = '';
+
+        if (!list.length) {
+          els.trayList.innerHTML =
+            '<div class="empty-state">Sin elementos en bandeja.<br />Comparte el enlace de mods o suelta un archivo aquí.</div>';
+          return;
+        }
+
+        for (const item of list) {
+          const card = document.createElement('div');
+          card.className = 'tray-card';
+          card.draggable = true;
+          card.addEventListener('dragstart', (e) => {
+            e.dataTransfer.setData('text/x-streamstage-tray', item.id);
+          });
+
+          const preview = document.createElement('div');
+          preview.className = 'tray-preview';
+          if (item.kind === 'image') {
+            const img = document.createElement('img');
+            img.src = item.url;
+            preview.appendChild(img);
+          } else if (item.kind === 'video') {
+            const vid = document.createElement('video');
+            vid.src = item.url;
+            vid.muted = true;
+            preview.appendChild(vid);
+          } else if (item.kind === 'audio') {
+            preview.textContent = `Audio: ${item.name}`;
+          } else {
+            const txt = document.createElement('div');
+            txt.style.padding = '10px';
+            txt.style.textAlign = 'center';
+            txt.style.color = 'var(--text)';
+            txt.style.fontWeight = '600';
+            txt.textContent = item.text || item.name;
+            preview.appendChild(txt);
+          }
+
+          const sendBtn = document.createElement('button');
+          sendBtn.type = 'button';
+          sendBtn.className = 'tray-quick-send';
+          sendBtn.title = 'Enviar al directo';
+          sendBtn.textContent = '↗';
+          sendBtn.onclick = (e) => {
+            e.stopPropagation();
+            socket.send({ type: 'stage:spawn', trayId: item.id, x: 50, y: 50 });
+          };
+          preview.appendChild(sendBtn);
+
+          const footer = document.createElement('div');
+          footer.className = 'tray-footer';
+
+          const sender = document.createElement('span');
+          sender.className = 'tray-sender';
+          sender.textContent = item.sender.startsWith('@') ? item.sender : `@${item.sender}`;
+
+          const dismiss = document.createElement('button');
+          dismiss.type = 'button';
+          dismiss.className = 'tray-dismiss';
+          dismiss.title = 'Descartar';
+          dismiss.textContent = '×';
+          dismiss.onclick = () => socket.send({ type: 'tray:remove', id: item.id });
+
+          footer.append(sender, dismiss);
+          card.append(preview, footer);
+          els.trayList.append(card);
+        }
+      }
+
+      function applySettingsUI() {
+        els.allowModsToggle.checked = Boolean(settings.allowModsLive);
+        els.muteAllBtn.textContent = settings.mutedAll ? 'Audio muteado' : 'Audio activo';
+        els.muteAllBtn.classList.toggle('btn-danger-soft', Boolean(settings.mutedAll));
+        els.muteAllBtn.classList.toggle('btn-ghost', !settings.mutedAll);
+        els.defaultDuration.value = String(settings.defaultDurationSec || 0);
+      }
+
+      function updatePresence(p) {
+        const obsOnline = p.overlays > 0;
+        els.obsStatus.className = 'status-inline' + (obsOnline ? ' online' : '');
+        els.obsStatusText.textContent = obsOnline ? 'OBS conectado' : 'OBS desconectado';
+
+        if (p.mods > 0) {
+          els.modPresence.style.display = 'inline';
+          els.modPresence.textContent = `${p.mods} ${p.mods === 1 ? 'mod conectado' : 'mods conectados'}`;
+        } else {
+          els.modPresence.style.display = 'none';
+        }
+      }
+
+      async function handleUpload(file, autoSpawn = true) {
+        try {
+          showToast('Subiendo...');
+          await uploadMedia({ roomId, token, file, sender: 'streamer', autoSpawn });
+          showToast(autoSpawn ? 'En pantalla' : 'Añadido a la bandeja');
+        } catch (err) {
+          showToast(err.message, 3200);
+        }
+      }
+
+      let socket;
+      if (await initAuth()) {
+        socket = new RoomSocket({
+          roomId,
+          token,
+          name: 'streamer',
+          onStatus: (st) => {
+            if (st !== 'connected') {
+              els.obsStatus.className = 'status-inline warn';
+              els.obsStatusText.textContent = 'Reconectando...';
+            }
+          },
+          onMessage: (msg) => {
+            switch (msg.type) {
+              case 'sync':
+                settings = msg.settings;
+                applySettingsUI();
+                stage.setItems(msg.stage || []);
+                tray = new Map((msg.tray || []).map((i) => [i.id, i]));
+                renderTray();
+                updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
+                break;
+              case 'presence':
+                updatePresence(msg.presence);
+                break;
+              case 'tray:added':
+                tray.set(msg.item.id, msg.item);
+                renderTray();
+                break;
+              case 'tray:removed':
+                tray.delete(msg.id);
+                renderTray();
+                break;
+              case 'tray:cleared':
+                tray.clear();
+                renderTray();
+                break;
+              case 'stage:added':
+              case 'stage:updated':
+                stage.upsertItem(msg.item);
+                break;
+              case 'stage:removed':
+                stage.removeItem(msg.id);
+                break;
+              case 'room:settings':
+                settings = msg.settings;
+                applySettingsUI();
+                if (msg.stage) stage.setItems(msg.stage);
+                break;
+              case 'room:panic':
+                settings = msg.settings;
+                applySettingsUI();
+                stage.clearAll();
+                showToast('Pantalla limpiada y audio muteado');
+                break;
+            }
+          },
+        });
+      }
+
+      els.allowModsToggle.addEventListener('change', () => {
+        socket.send({ type: 'room:settings', settings: { allowModsLive: els.allowModsToggle.checked } });
+        showToast(els.allowModsToggle.checked ? 'Mods en vivo activado' : 'Modo bandeja activado');
+      });
+
+      els.camGuideBtn.addEventListener('click', () => {
+        showCamGuide = !showCamGuide;
+        els.camGuide.style.display = showCamGuide ? 'flex' : 'none';
+        els.camGuideBtn.style.color = showCamGuide ? 'var(--text)' : 'var(--muted)';
+      });
+
+      els.muteAllBtn.addEventListener('click', () => {
+        socket.send({ type: 'room:settings', settings: { mutedAll: !settings.mutedAll } });
+      });
+
+      els.defaultDuration.addEventListener('change', () => {
+        socket.send({ type: 'room:settings', settings: { defaultDurationSec: Number(els.defaultDuration.value) } });
+      });
+
+      els.panicBtn.addEventListener('click', () => socket.send({ type: 'room:panic' }));
+      els.clearTrayBtn.addEventListener('click', () => socket.send({ type: 'room:clear_tray' }));
+
+      els.quickText.addEventListener('keydown', async (e) => {
+        if (e.key !== 'Enter') return;
+        const text = els.quickText.value.trim();
+        if (!text) return;
+        els.quickText.value = '';
+        try {
+          await sendTextMeme({
+            roomId,
+            token,
+            text,
+            sender: 'streamer',
+            textColor: '#ffffff',
+            bgColor: '#111827',
+            autoSpawn: true,
+          });
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      els.localFileInput.addEventListener('change', () => {
+        const file = els.localFileInput.files?.[0];
+        if (file) handleUpload(file, true);
+        els.localFileInput.value = '';
+      });
+
+      window.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (const it of items) {
+          if (it.kind === 'file') {
+            const file = it.getAsFile();
+            if (file) {
+              handleUpload(file, true);
+              break;
+            }
+          }
+        }
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'x') {
+          e.preventDefault();
+          socket.send({ type: 'room:panic' });
+          return;
+        }
+        if ((e.key === 'Delete' || e.key === 'Backspace') && stage.selectedId) {
+          if (document.activeElement?.tagName === 'INPUT') return;
+          socket.send({ type: 'stage:remove', id: stage.selectedId });
+        }
+      });
+
+      els.shareBtn.onclick = () => els.shareModal.classList.add('open');
+      els.closeModalBtn.onclick = () => els.shareModal.classList.remove('open');
+      els.shareModal.addEventListener('click', (e) => {
+        if (e.target === els.shareModal) els.shareModal.classList.remove('open');
+      });
+      els.copyObsBtn.onclick = () => copyText(els.obsUrlInput.value, 'Enlace de OBS copiado');
+      els.copyModBtn.onclick = () => copyText(els.modUrlInput.value, 'Enlace de mods copiado');
+
+      async function regenerate(target) {
+        const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/tokens/regenerate`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ adminToken: token, target }),
+        });
+        const data = await res.json();
+        if (res.ok && data.tokens) {
+          tokens = data.tokens;
+          updateShareInputs();
+          showToast('Enlace rotado. El anterior quedó invalidado.');
+        } else {
+          showToast(data.error || 'Error al rotar enlace');
+        }
+      }
+
+      els.regenObsBtn.onclick = () => regenerate('overlayToken');
+      els.regenModBtn.onclick = () => regenerate('modToken');
+    </script>
+  </body>
+</html>

@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StreamStage Overlay</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <style>
+      html, body {
+        margin: 0;
+        padding: 0;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+        background: transparent !important;
+        font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+
+      #root {
+        position: relative;
+        width: 100vw;
+        height: 100vh;
+        overflow: hidden;
+      }
+
+      .obs-item {
+        position: absolute;
+        transform-origin: center center;
+        will-change: left, top, width, height, transform, opacity;
+        animation: popIn 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      }
+
+      .obs-item img,
+      .obs-item video {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+
+      .obs-text {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 12px 24px;
+        border-radius: 14px;
+        font-weight: 900;
+        line-height: 1.15;
+        word-break: break-word;
+        text-shadow: 0 4px 16px rgba(0, 0, 0, 0.85);
+      }
+
+      @keyframes popIn {
+        from {
+          opacity: 0;
+          scale: 0.84;
+        }
+        to {
+          opacity: 1;
+          scale: 1;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="module">
+      import { RoomSocket } from '/shared.js';
+
+      const params = new URLSearchParams(location.search);
+      const roomId = params.get('room');
+      const token = params.get('token');
+      const root = document.getElementById('root');
+      const nodes = new Map();
+
+      function upsert(item) {
+        let el = nodes.get(item.id);
+        if (!el) {
+          el = document.createElement('div');
+          el.className = 'obs-item';
+
+          if (item.kind === 'image') {
+            const img = document.createElement('img');
+            img.src = item.url;
+            el.appendChild(img);
+          } else if (item.kind === 'video') {
+            const vid = document.createElement('video');
+            vid.src = item.url;
+            vid.autoplay = true;
+            vid.loop = item.loop !== false;
+            vid.playsInline = true;
+            vid.muted = Boolean(item.muted);
+            vid.volume = item.volume ?? 0.8;
+            vid.play().catch(() => {});
+            el.appendChild(vid);
+          } else if (item.kind === 'audio') {
+            const aud = document.createElement('audio');
+            aud.src = item.url;
+            aud.autoplay = true;
+            aud.muted = Boolean(item.muted);
+            aud.volume = item.volume ?? 0.8;
+            aud.play().catch(() => {});
+            el.appendChild(aud);
+          } else if (item.kind === 'text') {
+            const box = document.createElement('div');
+            box.className = 'obs-text';
+            box.textContent = item.text || '';
+            box.style.color = item.textColor || '#ffffff';
+            box.style.background = item.bgColor || 'transparent';
+            box.style.fontSize = `${item.fontSize || 42}px`;
+            el.appendChild(box);
+          }
+
+          root.appendChild(el);
+          nodes.set(item.id, el);
+        }
+
+        el.style.left = `${item.x}%`;
+        el.style.top = `${item.y}%`;
+        el.style.width = `${item.width}%`;
+        el.style.height = `${item.height}%`;
+        el.style.zIndex = String(item.zIndex || 1);
+        el.style.opacity = String(item.opacity ?? 1);
+        el.style.transform = `rotate(${item.rotation || 0}deg)`;
+
+        const media = el.querySelector('video, audio');
+        if (media) {
+          media.muted = Boolean(item.muted);
+          media.volume = item.volume ?? 0.8;
+        }
+      }
+
+      function remove(id) {
+        const el = nodes.get(id);
+        if (el) {
+          el.remove();
+          nodes.delete(id);
+        }
+      }
+
+      function clearAll() {
+        for (const el of nodes.values()) el.remove();
+        nodes.clear();
+      }
+
+      if (roomId && token) {
+        new RoomSocket({
+          roomId,
+          token,
+          name: 'OBS',
+          onMessage: (msg) => {
+            switch (msg.type) {
+              case 'sync':
+                clearAll();
+                for (const item of msg.stage || []) upsert(item);
+                break;
+              case 'stage:added':
+              case 'stage:updated':
+                upsert(msg.item);
+                break;
+              case 'stage:removed':
+                remove(msg.id);
+                break;
+              case 'room:settings':
+                if (msg.stage) {
+                  const ids = new Set(msg.stage.map((i) => i.id));
+                  for (const id of Array.from(nodes.keys())) {
+                    if (!ids.has(id)) remove(id);
+                  }
+                  for (const item of msg.stage) upsert(item);
+                }
+                break;
+              case 'room:panic':
+                clearAll();
+                break;
+            }
+          },
+        });
+      }
+    </script>
+  </body>
+</html>

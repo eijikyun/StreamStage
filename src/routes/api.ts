@@ -1,0 +1,267 @@
+import { getPlanLimits } from '../config/plans';
+import { getSessionUserId } from '../security/session';
+import {
+  ALLOWED_MIME,
+  randomRoomId,
+  sanitizeHexColor,
+  securityHeaders,
+  validateMediaKey,
+} from '../security/validation';
+import { saveMediaObject, serveMediaObject } from '../storage/media-store';
+import type { Env, RoomMeta, TrayItem } from '../types';
+import { getRegistryStub } from './auth';
+
+function getRoomStub(env: Env, roomId: string) {
+  const id = env.STREAM_ROOM.idFromName(roomId);
+  return env.STREAM_ROOM.get(id);
+}
+
+/**
+ * Modular HTTP API router.
+ * Future auth (/api/auth/*) and billing (/api/billing/*) routers plug in cleanly alongside this module.
+ */
+export async function handleApiRequest(request: Request, env: Env): Promise<Response | null> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+
+  // 1. Create room: POST /api/rooms
+  if (pathname === '/api/rooms' && request.method === 'POST') {
+    const body = (await request.json().catch(() => ({}))) as { title?: string };
+    const title = (body.title || 'Sala Principal').trim().slice(0, 60);
+    const uid = await getSessionUserId(request, env);
+    const googleConfigured = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+
+    if (googleConfigured && !uid) {
+      return Response.json(
+        { error: 'Inicia sesión con Google para crear una sala.', code: 'AUTH_REQUIRED' },
+        { status: 401, headers: securityHeaders() }
+      );
+    }
+
+    const roomId = randomRoomId();
+    const stub = getRoomStub(env, roomId);
+    const res = await stub.fetch('https://room/init', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ roomId, title }),
+    });
+    const meta = (await res.json()) as RoomMeta;
+
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const regRes = await reg.fetch('https://registry/rooms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userId: uid,
+          roomId: meta.roomId,
+          title: meta.title,
+          adminToken: meta.tokens.adminToken,
+        }),
+      });
+      if (!regRes.ok) {
+        return new Response(regRes.body, {
+          status: regRes.status,
+          headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+        });
+      }
+    }
+
+    return Response.json(meta, { headers: securityHeaders() });
+  }
+
+  // 1b. Delete room from user's account: DELETE /api/rooms/:roomId
+  const delRoomMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)$/i);
+  if (delRoomMatch && request.method === 'DELETE') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const reg = getRegistryStub(env);
+    await reg.fetch(
+      `https://registry/rooms/${encodeURIComponent(delRoomMatch[1])}?userId=${encodeURIComponent(uid)}`,
+      { method: 'DELETE' }
+    );
+    return Response.json({ ok: true }, { headers: securityHeaders() });
+  }
+
+  // 2. Verify room token: GET /api/rooms/:roomId/auth?token=...
+  const authMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/auth$/i);
+  if (authMatch && request.method === 'GET') {
+    const roomId = authMatch[1];
+    const token = url.searchParams.get('token');
+    const stub = getRoomStub(env, roomId);
+    const res = await stub.fetch('https://room/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 3. Rotate mod or overlay token: POST /api/rooms/:roomId/tokens/regenerate
+  const regenMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/tokens\/regenerate$/i);
+  if (regenMatch && request.method === 'POST') {
+    const roomId = regenMatch[1];
+    const stub = getRoomStub(env, roomId);
+    const res = await stub.fetch('https://room/regenerate-token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: await request.text(),
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 4. Upload media: POST /api/rooms/:roomId/upload
+  const uploadMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/upload$/i);
+  if (uploadMatch && request.method === 'POST') {
+    const roomId = uploadMatch[1];
+    const form = await request.formData().catch(() => null);
+    if (!form) {
+      return Response.json({ error: 'Invalid form data' }, { status: 400 });
+    }
+
+    const token = String(form.get('token') ?? '');
+    const sender = String(form.get('sender') ?? 'mod').trim().slice(0, 32) || 'mod';
+    const autoSpawn = form.get('autoSpawn') === 'true';
+    const aspectRatioRaw = Number(form.get('aspectRatio') ?? 0);
+    const file = form.get('file') as unknown as File | string | null;
+
+    if (!file || typeof file === 'string') {
+      return Response.json({ error: 'No file provided' }, { status: 400 });
+    }
+
+    const stub = getRoomStub(env, roomId);
+    const verifyRes = await stub.fetch('https://room/verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token }),
+    });
+    if (!verifyRes.ok) {
+      return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    const verifyData = (await verifyRes.json()) as { role: string };
+    if (verifyData.role !== 'admin' && verifyData.role !== 'mod') {
+      return Response.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
+    const mimeInfo = ALLOWED_MIME[file.type];
+    if (!mimeInfo) {
+      return Response.json(
+        { error: `Formato no permitido (${file.type || 'desconocido'}). Usa PNG, JPG, WebP, GIF, MP4, WebM, MP3, OGG o WAV.` },
+        { status: 415 }
+      );
+    }
+
+    const activeLimits = getPlanLimits(env.MEDIA_BUCKET ? 'pro' : 'free');
+    const maxBytes = activeLimits.maxFileBytes;
+    if (file.size <= 0 || file.size > maxBytes) {
+      return Response.json(
+        { error: `El archivo supera el límite de ${Math.round(maxBytes / (1024 * 1024))} MB.` },
+        { status: 413 }
+      );
+    }
+
+    const itemId = `itm-${crypto.randomUUID().slice(0, 10)}`;
+    const storageKey = `rooms/${roomId}/${itemId}.${mimeInfo.ext}`;
+    const saved = await saveMediaObject(env, stub, {
+      roomId,
+      key: storageKey,
+      mimeType: file.type,
+      data: await file.arrayBuffer(),
+      sender,
+      token,
+    });
+    if (!saved.ok) {
+      return Response.json({ error: saved.error || 'Error al guardar archivo' }, { status: 500 });
+    }
+
+    const trayItem: TrayItem = {
+      id: itemId,
+      kind: mimeInfo.kind,
+      name: file.name.slice(0, 60) || `archivo.${mimeInfo.ext}`,
+      sender,
+      createdAt: Date.now(),
+      url: `/api/media/${storageKey}`,
+      r2Key: storageKey,
+      mimeType: file.type,
+      aspectRatio: Number.isFinite(aspectRatioRaw) && aspectRatioRaw > 0 ? aspectRatioRaw : undefined,
+    };
+
+    const trayRes = await stub.fetch('https://room/tray', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token, item: trayItem, autoSpawn }),
+    });
+
+    return new Response(trayRes.body, {
+      status: trayRes.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 5. Add text meme: POST /api/rooms/:roomId/text
+  const textMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/text$/i);
+  if (textMatch && request.method === 'POST') {
+    const roomId = textMatch[1];
+    const body = (await request.json().catch(() => ({}))) as {
+      token?: string;
+      text?: string;
+      sender?: string;
+      textColor?: string;
+      bgColor?: string;
+      fontSize?: number;
+      autoSpawn?: boolean;
+    };
+    const text = (body.text ?? '').trim().slice(0, 200);
+    if (!text) {
+      return Response.json({ error: 'Texto vacío' }, { status: 400 });
+    }
+
+    const trayItem: TrayItem = {
+      id: `txt-${crypto.randomUUID().slice(0, 10)}`,
+      kind: 'text',
+      name: text.slice(0, 36),
+      sender: (body.sender ?? 'mod').trim().slice(0, 32) || 'mod',
+      createdAt: Date.now(),
+      text,
+      textColor: sanitizeHexColor(body.textColor, '#ffffff'),
+      bgColor: sanitizeHexColor(body.bgColor, '#111827', true),
+      fontSize: typeof body.fontSize === 'number' ? Math.min(96, Math.max(18, body.fontSize)) : 42,
+    };
+
+    const stub = getRoomStub(env, roomId);
+    const trayRes = await stub.fetch('https://room/tray', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: body.token,
+        item: trayItem,
+        autoSpawn: Boolean(body.autoSpawn),
+      }),
+    });
+
+    return new Response(trayRes.body, {
+      status: trayRes.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 6. Serve proxied media: GET /api/media/rooms/:roomId/:file
+  if (pathname.startsWith('/api/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
+    const key = decodeURIComponent(pathname.slice('/api/media/'.length));
+    const parsed = validateMediaKey(key);
+    if (!parsed) {
+      return new Response('Forbidden', { status: 403 });
+    }
+    const stub = getRoomStub(env, parsed.roomId);
+    return serveMediaObject(env, stub, key, request);
+  }
+
+  return null;
+}

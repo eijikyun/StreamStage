@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mis salas | StreamStage</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      .dash-main {
+        max-width: 820px;
+        margin: 0 auto;
+        padding: 36px 20px 64px;
+        display: flex;
+        flex-direction: column;
+        gap: 24px;
+      }
+      .dash-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .dash-head h1 {
+        margin: 0;
+        font-size: 22px;
+        font-weight: 600;
+        letter-spacing: -0.02em;
+      }
+      .trial-banner {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 16px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .create-bar {
+        display: flex;
+        gap: 10px;
+      }
+      .rooms-list {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .room-row {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 14px 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .avatar {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        object-fit: cover;
+        border: 1px solid var(--border);
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/">
+          <img src="/logo.svg" alt="StreamStage" />
+          <span>StreamStage</span>
+        </a>
+        <span class="divider-slash">/</span>
+        <span class="room-name">Mis salas</span>
+      </div>
+
+      <div class="topbar-right">
+        <span id="planLabel" style="font-size: 12.5px; color: var(--muted)"></span>
+        <img id="userAvatar" class="avatar" alt="" style="display: none" />
+        <span id="userName" style="font-size: 13px; font-weight: 500"></span>
+        <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">Salir</button>
+      </div>
+    </header>
+
+    <main class="dash-main">
+      <div id="trialBanner" class="trial-banner" style="display: none">
+        <div>
+          <div style="font-size: 14px; font-weight: 600">Prueba Pro gratis durante 7 días</div>
+          <div style="font-size: 12.5px; color: var(--muted); margin-top: 2px">
+            Desbloquea hasta 2 salas, 5 mods simultáneos y archivos más pesados sin tarjeta.
+          </div>
+        </div>
+        <button id="startTrialBtn" class="btn btn-primary" type="button">Activar 7 días gratis</button>
+      </div>
+
+      <div class="dash-head">
+        <h1>Tus salas de directo</h1>
+        <span id="quotaText" style="font-size: 12.5px; color: var(--muted)"></span>
+      </div>
+
+      <form id="createForm" class="create-bar">
+        <input
+          id="roomTitle"
+          class="input"
+          type="text"
+          maxlength="60"
+          placeholder="Nombre de la nueva sala (ej. Sala Principal)"
+          required
+        />
+        <button id="createBtn" class="btn btn-primary" type="submit">Crear sala</button>
+      </form>
+
+      <div id="roomsList" class="rooms-list">
+        <div class="empty-state">Cargando tus salas...</div>
+      </div>
+    </main>
+
+    <script type="module">
+      import { showToast } from '/shared.js';
+
+      const els = {
+        planLabel: document.getElementById('planLabel'),
+        userAvatar: document.getElementById('userAvatar'),
+        userName: document.getElementById('userName'),
+        logoutBtn: document.getElementById('logoutBtn'),
+        trialBanner: document.getElementById('trialBanner'),
+        startTrialBtn: document.getElementById('startTrialBtn'),
+        quotaText: document.getElementById('quotaText'),
+        createForm: document.getElementById('createForm'),
+        roomTitle: document.getElementById('roomTitle'),
+        createBtn: document.getElementById('createBtn'),
+        roomsList: document.getElementById('roomsList'),
+      };
+
+      async function loadDashboard() {
+        const res = await fetch('/api/auth/me');
+        const data = await res.json();
+        if (!data.authenticated || !data.user) {
+          location.href = '/';
+          return;
+        }
+
+        const { user, limits, rooms } = data;
+        els.userName.textContent = user.name;
+        els.planLabel.textContent = limits.label;
+        if (user.avatarUrl) {
+          els.userAvatar.src = user.avatarUrl;
+          els.userAvatar.style.display = 'block';
+        }
+
+        els.trialBanner.style.display = user.plan === 'free' && !user.trialUsed ? 'flex' : 'none';
+        els.quotaText.textContent = `${rooms.length} / ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}`;
+
+        renderRooms(rooms);
+      }
+
+      function renderRooms(rooms) {
+        els.roomsList.innerHTML = '';
+        if (!rooms.length) {
+          els.roomsList.innerHTML =
+            '<div class="empty-state">Todavía no has creado ninguna sala. Escribe un nombre arriba para empezar.</div>';
+          return;
+        }
+
+        for (const r of rooms) {
+          const row = document.createElement('div');
+          row.className = 'room-row';
+
+          const info = document.createElement('div');
+          const title = document.createElement('div');
+          title.style.fontWeight = '600';
+          title.style.fontSize = '14px';
+          title.textContent = r.title;
+          const sub = document.createElement('div');
+          sub.style.fontSize = '12px';
+          sub.style.color = 'var(--muted)';
+          sub.textContent = r.id;
+          info.append(title, sub);
+
+          const actions = document.createElement('div');
+          actions.style.display = 'flex';
+          actions.style.gap = '8px';
+
+          const openBtn = document.createElement('a');
+          openBtn.className = 'btn btn-primary btn-sm';
+          openBtn.href = `/studio?room=${encodeURIComponent(r.id)}&token=${encodeURIComponent(r.adminToken)}`;
+          openBtn.textContent = 'Abrir Studio';
+
+          const delBtn = document.createElement('button');
+          delBtn.className = 'btn btn-ghost btn-sm';
+          delBtn.textContent = 'Eliminar';
+          delBtn.onclick = async () => {
+            await fetch(`/api/rooms/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
+            showToast('Sala eliminada');
+            loadDashboard();
+          };
+
+          actions.append(openBtn, delBtn);
+          row.append(info, actions);
+          els.roomsList.append(row);
+        }
+      }
+
+      els.createForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        els.createBtn.disabled = true;
+        try {
+          const res = await fetch('/api/rooms', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: els.roomTitle.value.trim() || 'Sala Principal' }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'No se pudo crear la sala');
+          location.href = `/studio?room=${encodeURIComponent(data.roomId)}&token=${encodeURIComponent(data.tokens.adminToken)}`;
+        } catch (err) {
+          showToast(err.message, 3500);
+          els.createBtn.disabled = false;
+        }
+      });
+
+      els.startTrialBtn.addEventListener('click', async () => {
+        els.startTrialBtn.disabled = true;
+        const res = await fetch('/api/auth/trial', { method: 'POST' });
+        const data = await res.json();
+        if (res.ok) {
+          showToast('¡Prueba Pro de 7 días activada!');
+          loadDashboard();
+        } else {
+          showToast(data.error || 'No se pudo activar la prueba');
+          els.startTrialBtn.disabled = false;
+        }
+      });
+
+      els.logoutBtn.addEventListener('click', async () => {
+        await fetch('/api/auth/logout', { method: 'POST' });
+        location.href = '/';
+      });
+
+      loadDashboard();
+    </script>
+  </body>
+</html>

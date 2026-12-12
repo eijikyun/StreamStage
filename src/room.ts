@@ -1,0 +1,598 @@
+import { DurableObject } from 'cloudflare:workers';
+import type {
+  Env,
+  PresenceInfo,
+  Role,
+  RoomMeta,
+  RoomSettings,
+  StageItem,
+  TrayItem,
+  WsAttachment,
+} from './types';
+
+function generateToken(bytes = 24): string {
+  const arr = new Uint8Array(bytes);
+  crypto.getRandomValues(arr);
+  return Array.from(arr, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, val));
+}
+
+const DEFAULT_SETTINGS: RoomSettings = {
+  allowModsLive: false,
+  mutedAll: false,
+  defaultDurationSec: 0,
+};
+
+export class StreamRoom extends DurableObject<Env> {
+  private meta: RoomMeta | null = null;
+  private settings: RoomSettings = { ...DEFAULT_SETTINGS };
+  private stage: Map<string, StageItem> = new Map();
+  private tray: Map<string, TrayItem> = new Map();
+  private topZ = 1;
+  private loaded = false;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS media_blobs (
+        key TEXT PRIMARY KEY,
+        mime TEXT NOT NULL,
+        data BLOB NOT NULL,
+        size INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    `);
+  }
+
+  private async ensureLoaded(): Promise<void> {
+    if (this.loaded) return;
+    const [meta, settings, stageArr, trayArr, topZ] = await Promise.all([
+      this.ctx.storage.get<RoomMeta>('meta'),
+      this.ctx.storage.get<RoomSettings>('settings'),
+      this.ctx.storage.get<StageItem[]>('stage'),
+      this.ctx.storage.get<TrayItem[]>('tray'),
+      this.ctx.storage.get<number>('topZ'),
+    ]);
+    this.meta = meta ?? null;
+    this.settings = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS };
+    this.stage = new Map((stageArr ?? []).map((item) => [item.id, item]));
+    this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
+    this.topZ = topZ ?? 1;
+    this.pruneExpired(false);
+    this.loaded = true;
+  }
+
+  private async persistState(): Promise<void> {
+    await this.ctx.storage.put({
+      settings: this.settings,
+      stage: Array.from(this.stage.values()),
+      tray: Array.from(this.tray.values()),
+      topZ: this.topZ,
+    });
+  }
+
+  private resolveRole(token: string | null): Role | null {
+    if (!token || !this.meta) return null;
+    if (token === this.meta.tokens.adminToken) return 'admin';
+    if (token === this.meta.tokens.modToken) return 'mod';
+    if (token === this.meta.tokens.overlayToken) return 'overlay';
+    return null;
+  }
+
+  private getPresence(): PresenceInfo {
+    let admins = 0;
+    let mods = 0;
+    let overlays = 0;
+    for (const ws of this.ctx.getWebSockets()) {
+      const att = ws.deserializeAttachment() as WsAttachment | null;
+      if (!att) continue;
+      if (att.role === 'admin') admins++;
+      else if (att.role === 'mod') mods++;
+      else if (att.role === 'overlay') overlays++;
+    }
+    return { admins, mods, overlays };
+  }
+
+  private broadcast(payload: unknown, roles?: Role[], exclude?: WebSocket): void {
+    const raw = JSON.stringify(payload);
+    for (const ws of this.ctx.getWebSockets()) {
+      if (ws === exclude) continue;
+      if (roles) {
+        const att = ws.deserializeAttachment() as WsAttachment | null;
+        if (!att || !roles.includes(att.role)) continue;
+      }
+      try {
+        ws.send(raw);
+      } catch {
+        // Ignore closed sockets
+      }
+    }
+  }
+
+  private broadcastPresence(): void {
+    this.broadcast({ type: 'presence', presence: this.getPresence() }, ['admin', 'mod']);
+  }
+
+  private pruneExpired(notify = true): boolean {
+    const now = Date.now();
+    let changed = false;
+    for (const [id, item] of this.stage.entries()) {
+      if (item.expiresAt && item.expiresAt <= now) {
+        this.stage.delete(id);
+        changed = true;
+        if (notify) {
+          this.broadcast({ type: 'stage:removed', id });
+        }
+      }
+    }
+    return changed;
+  }
+
+  private async scheduleNextAlarm(): Promise<void> {
+    let earliest: number | null = null;
+    for (const item of this.stage.values()) {
+      if (item.expiresAt && (earliest === null || item.expiresAt < earliest)) {
+        earliest = item.expiresAt;
+      }
+    }
+    if (earliest !== null) {
+      await this.ctx.storage.setAlarm(Math.max(Date.now() + 250, earliest));
+    }
+  }
+
+  override async alarm(): Promise<void> {
+    await this.ensureLoaded();
+    if (this.pruneExpired(true)) {
+      await this.persistState();
+    }
+    await this.scheduleNextAlarm();
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    await this.ensureLoaded();
+    const url = new URL(request.url);
+
+    // WebSocket upgrade
+    if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const token = url.searchParams.get('token');
+      const role = this.resolveRole(token);
+      if (!role) {
+        return new Response('Invalid or expired room token', { status: 401 });
+      }
+      const rawName = (url.searchParams.get('name') ?? '').trim().slice(0, 32);
+      const name = rawName || (role === 'admin' ? 'Streamer' : role === 'mod' ? 'Mod' : 'OBS');
+
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+
+      const attachment: WsAttachment = {
+        clientId: crypto.randomUUID(),
+        role,
+        name,
+      };
+
+      this.ctx.acceptWebSocket(server, [role]);
+      server.serializeAttachment(attachment);
+
+      this.pruneExpired(false);
+
+      // Send initial sync directly to newly connected socket
+      server.send(
+        JSON.stringify({
+          type: 'sync',
+          role,
+          roomId: this.meta!.roomId,
+          title: this.meta!.title,
+          settings: this.settings,
+          stage: Array.from(this.stage.values()),
+          tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
+          presence: this.getPresence(),
+        })
+      );
+
+      this.broadcastPresence();
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // Internal HTTP endpoints
+    if (url.pathname === '/init' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        roomId?: string;
+        title?: string;
+      };
+      if (!this.meta) {
+        this.meta = {
+          roomId: body.roomId || `stage-${generateToken(4)}`,
+          title: (body.title || 'Mi Directo').trim().slice(0, 60),
+          createdAt: Date.now(),
+          tokens: {
+            adminToken: generateToken(24),
+            modToken: generateToken(18),
+            overlayToken: generateToken(24),
+          },
+        };
+        await this.ctx.storage.put('meta', this.meta);
+        await this.persistState();
+      }
+      return Response.json(this.meta);
+    }
+
+    if (url.pathname === '/verify' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { token?: string };
+      const role = this.resolveRole(body.token ?? null);
+      if (!role || !this.meta) {
+        return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+      }
+      return Response.json({
+        ok: true,
+        role,
+        roomId: this.meta.roomId,
+        title: this.meta.title,
+        tokens: role === 'admin' ? this.meta.tokens : undefined,
+      });
+    }
+
+    if (url.pathname === '/regenerate-token' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        adminToken?: string;
+        target?: 'modToken' | 'overlayToken';
+      };
+      if (this.resolveRole(body.adminToken ?? null) !== 'admin' || !this.meta) {
+        return Response.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      if (body.target !== 'modToken' && body.target !== 'overlayToken') {
+        return Response.json({ error: 'Invalid target token' }, { status: 400 });
+      }
+
+      const newToken = generateToken(body.target === 'overlayToken' ? 24 : 18);
+      this.meta.tokens[body.target] = newToken;
+      await this.ctx.storage.put('meta', this.meta);
+
+      // Disconnect existing sockets of the rotated role
+      const targetRole: Role = body.target === 'modToken' ? 'mod' : 'overlay';
+      for (const ws of this.ctx.getWebSockets(targetRole)) {
+        try {
+          ws.close(4001, 'Token regenerated by streamer');
+        } catch {
+          // ignore
+        }
+      }
+      this.broadcastPresence();
+
+      return Response.json({ ok: true, tokens: this.meta.tokens });
+    }
+
+    if (url.pathname === '/tray' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as {
+        token?: string;
+        item?: TrayItem;
+        autoSpawn?: boolean;
+      };
+      const role = this.resolveRole(body.token ?? null);
+      if (role !== 'admin' && role !== 'mod') {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      if (!body.item) {
+        return Response.json({ error: 'Missing item' }, { status: 400 });
+      }
+
+      // Limit tray size to 60 items to keep storage snappy
+      if (this.tray.size >= 60) {
+        const oldestKey = this.tray.keys().next().value;
+        if (oldestKey) this.tray.delete(oldestKey);
+      }
+
+      this.tray.set(body.item.id, body.item);
+
+      let spawned: StageItem | null = null;
+      if (body.autoSpawn && (role === 'admin' || this.settings.allowModsLive)) {
+        spawned = this.createStageItemFromTray(body.item, 50, 50);
+        this.stage.set(spawned.id, spawned);
+        await this.scheduleNextAlarm();
+      }
+
+      await this.persistState();
+
+      this.broadcast({ type: 'tray:added', item: body.item }, ['admin', 'mod']);
+      if (spawned) {
+        this.broadcast({ type: 'stage:added', item: spawned });
+      }
+
+      return Response.json({ ok: true, item: body.item, spawned });
+    }
+
+    // Store media blob directly in SQLite (used when R2 is not enabled — 100% $0 free tier)
+    if (url.pathname === '/media' && request.method === 'PUT') {
+      const key = url.searchParams.get('key') || '';
+      const mime = url.searchParams.get('mime') || 'application/octet-stream';
+      const token = url.searchParams.get('token');
+      const role = this.resolveRole(token);
+      if (role !== 'admin' && role !== 'mod') {
+        return new Response('Unauthorized', { status: 401 });
+      }
+      if (!key) return new Response('Missing key', { status: 400 });
+
+      const buf = new Uint8Array(await request.arrayBuffer());
+      const now = Date.now();
+
+      // Hard per-room storage cap (40 MB): auto-evict oldest blobs first
+      const MAX_ROOM_BYTES = 40 * 1024 * 1024;
+      const totalRow = this.ctx.storage.sql
+        .exec<{ total: number }>('SELECT COALESCE(SUM(size), 0) AS total FROM media_blobs')
+        .one();
+      let currentTotal = Number(totalRow?.total ?? 0);
+
+      if (currentTotal + buf.byteLength > MAX_ROOM_BYTES) {
+        const oldRows = this.ctx.storage.sql
+          .exec<{ key: string; size: number }>(
+            'SELECT key, size FROM media_blobs ORDER BY created_at ASC'
+          )
+          .toArray();
+        for (const r of oldRows) {
+          this.ctx.storage.sql.exec('DELETE FROM media_blobs WHERE key = ?', r.key);
+          currentTotal -= Number(r.size);
+          if (currentTotal + buf.byteLength <= MAX_ROOM_BYTES) break;
+        }
+      }
+
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO media_blobs (key, mime, data, size, created_at) VALUES (?, ?, ?, ?, ?)',
+        key,
+        mime,
+        buf,
+        buf.byteLength,
+        now
+      );
+
+      return Response.json({ ok: true, size: buf.byteLength });
+    }
+
+    if (url.pathname === '/media' && (request.method === 'GET' || request.method === 'HEAD')) {
+      const key = url.searchParams.get('key') || '';
+      const rows = this.ctx.storage.sql
+        .exec<{ mime: string; data: ArrayBuffer; size: number }>(
+          'SELECT mime, data, size FROM media_blobs WHERE key = ?',
+          key
+        )
+        .toArray();
+      if (!rows.length) {
+        return new Response('Not found', { status: 404 });
+      }
+      const row = rows[0];
+      const bytes = new Uint8Array(row.data);
+      const headers = new Headers({
+        'Content-Type': row.mime,
+        'Accept-Ranges': 'bytes',
+        'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; media-src 'self'; img-src 'self'",
+        'Cache-Control': 'public, max-age=86400',
+      });
+
+      const rangeHeader = request.headers.get('range');
+      if (rangeHeader) {
+        const m = rangeHeader.match(/bytes=(\d+)-(\d*)/);
+        if (m) {
+          const start = Number(m[1]);
+          const end = m[2] ? Math.min(bytes.byteLength - 1, Number(m[2])) : bytes.byteLength - 1;
+          const slice = bytes.slice(start, end + 1);
+          headers.set('Content-Range', `bytes ${start}-${end}/${bytes.byteLength}`);
+          headers.set('Content-Length', String(slice.byteLength));
+          return new Response(request.method === 'HEAD' ? null : slice, { status: 206, headers });
+        }
+      }
+
+      headers.set('Content-Length', String(bytes.byteLength));
+      return new Response(request.method === 'HEAD' ? null : bytes, { status: 200, headers });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+
+  private createStageItemFromTray(trayItem: TrayItem, centerX: number, centerY: number): StageItem {
+    const aspect = trayItem.aspectRatio && trayItem.aspectRatio > 0 ? trayItem.aspectRatio : 16 / 9;
+    let width = 28;
+    let height = 28;
+
+    if (trayItem.kind === 'text') {
+      width = 36;
+      height = 14;
+    } else if (trayItem.kind === 'audio') {
+      width = 20;
+      height = 10;
+    } else {
+      // Calculate % height relative to 16:9 canvas so aspect ratio is preserved
+      width = 28;
+      height = clamp((width * (16 / 9)) / aspect, 10, 65);
+    }
+
+    const x = clamp(centerX - width / 2, 0, 100 - width);
+    const y = clamp(centerY - height / 2, 0, 100 - height);
+    this.topZ += 1;
+
+    const expiresAt =
+      this.settings.defaultDurationSec > 0
+        ? Date.now() + this.settings.defaultDurationSec * 1000
+        : null;
+
+    return {
+      ...trayItem,
+      id: `stg-${crypto.randomUUID().slice(0, 8)}`,
+      x,
+      y,
+      width,
+      height,
+      rotation: 0,
+      zIndex: this.topZ,
+      opacity: 1,
+      volume: 0.8,
+      muted: this.settings.mutedAll,
+      loop: trayItem.kind === 'video',
+      expiresAt,
+    };
+  }
+
+  override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.ensureLoaded();
+    if (typeof message !== 'string') return;
+
+    let msg: Record<string, unknown>;
+    try {
+      msg = JSON.parse(message) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+
+    if (msg.type === 'ping') {
+      ws.send(JSON.stringify({ type: 'pong' }));
+      return;
+    }
+
+    const att = ws.deserializeAttachment() as WsAttachment | null;
+    if (!att || att.role === 'overlay') return;
+
+    const canEditStage = att.role === 'admin' || (att.role === 'mod' && this.settings.allowModsLive);
+
+    switch (msg.type) {
+      case 'stage:spawn': {
+        if (!canEditStage) return;
+        const trayId = String(msg.trayId ?? '');
+        const trayItem = this.tray.get(trayId);
+        if (!trayItem) return;
+
+        const cx = typeof msg.x === 'number' ? clamp(msg.x, 5, 95) : 50;
+        const cy = typeof msg.y === 'number' ? clamp(msg.y, 5, 95) : 50;
+        const stageItem = this.createStageItemFromTray(trayItem, cx, cy);
+        this.stage.set(stageItem.id, stageItem);
+        await this.persistState();
+        await this.scheduleNextAlarm();
+        this.broadcast({ type: 'stage:added', item: stageItem });
+        break;
+      }
+
+      case 'stage:update': {
+        if (!canEditStage) return;
+        const id = String(msg.id ?? '');
+        const current = this.stage.get(id);
+        if (!current) return;
+
+        const patch = (msg.patch ?? {}) as Partial<StageItem>;
+        if (typeof patch.x === 'number') current.x = clamp(patch.x, -50, 100);
+        if (typeof patch.y === 'number') current.y = clamp(patch.y, -50, 100);
+        if (typeof patch.width === 'number') current.width = clamp(patch.width, 4, 120);
+        if (typeof patch.height === 'number') current.height = clamp(patch.height, 4, 120);
+        if (typeof patch.rotation === 'number') current.rotation = patch.rotation % 360;
+        if (typeof patch.opacity === 'number') current.opacity = clamp(patch.opacity, 0.1, 1);
+        if (typeof patch.volume === 'number') current.volume = clamp(patch.volume, 0, 1);
+        if (typeof patch.muted === 'boolean') current.muted = patch.muted;
+        if (typeof patch.loop === 'boolean') current.loop = patch.loop;
+        if (typeof patch.text === 'string') current.text = patch.text.slice(0, 200);
+        if (patch.zIndex === -1) {
+          this.topZ += 1;
+          current.zIndex = this.topZ;
+        }
+        if (typeof msg.durationSec === 'number') {
+          current.expiresAt =
+            msg.durationSec > 0 ? Date.now() + msg.durationSec * 1000 : null;
+          await this.scheduleNextAlarm();
+        }
+
+        this.stage.set(id, current);
+        // Broadcast immediately to all other clients (and back to sender if zIndex changed)
+        this.broadcast(
+          { type: 'stage:updated', item: current },
+          undefined,
+          patch.zIndex === -1 ? undefined : ws
+        );
+
+        // Persist when commit is true or non-drag property changed
+        if (msg.commit !== false) {
+          await this.persistState();
+        }
+        break;
+      }
+
+      case 'stage:remove': {
+        if (!canEditStage) return;
+        const id = String(msg.id ?? '');
+        if (!this.stage.has(id)) return;
+        this.stage.delete(id);
+        await this.persistState();
+        this.broadcast({ type: 'stage:removed', id });
+        break;
+      }
+
+      case 'tray:remove': {
+        if (att.role !== 'admin') return;
+        const id = String(msg.id ?? '');
+        const item = this.tray.get(id);
+        if (!item) return;
+        this.tray.delete(id);
+        await this.persistState();
+        this.broadcast({ type: 'tray:removed', id }, ['admin', 'mod']);
+        break;
+      }
+
+      case 'room:clear_tray': {
+        if (att.role !== 'admin') return;
+        this.tray.clear();
+        await this.persistState();
+        this.broadcast({ type: 'tray:cleared' }, ['admin', 'mod']);
+        break;
+      }
+
+      case 'room:settings': {
+        if (att.role !== 'admin') return;
+        const patch = (msg.settings ?? {}) as Partial<RoomSettings>;
+        if (typeof patch.allowModsLive === 'boolean') {
+          this.settings.allowModsLive = patch.allowModsLive;
+        }
+        if (typeof patch.mutedAll === 'boolean') {
+          this.settings.mutedAll = patch.mutedAll;
+          for (const item of this.stage.values()) {
+            item.muted = patch.mutedAll;
+          }
+        }
+        if (typeof patch.defaultDurationSec === 'number') {
+          this.settings.defaultDurationSec = clamp(patch.defaultDurationSec, 0, 300);
+        }
+        await this.persistState();
+        this.broadcast({
+          type: 'room:settings',
+          settings: this.settings,
+          stage: Array.from(this.stage.values()),
+        });
+        break;
+      }
+
+      case 'room:panic': {
+        if (att.role !== 'admin') return;
+        this.stage.clear();
+        this.settings.mutedAll = true;
+        await this.persistState();
+        this.broadcast({ type: 'room:panic', settings: this.settings });
+        break;
+      }
+    }
+  }
+
+  override async webSocketClose(ws: WebSocket): Promise<void> {
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+    this.broadcastPresence();
+  }
+
+  override async webSocketError(ws: WebSocket): Promise<void> {
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+    this.broadcastPresence();
+  }
+}

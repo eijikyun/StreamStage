@@ -1,0 +1,190 @@
+import { generateToken, securityHeaders } from '../security/validation';
+import {
+  OAUTH_COOKIE,
+  SESSION_COOKIE,
+  buildCookie,
+  createPkcePair,
+  getSessionUserId,
+  parseCookies,
+  signSessionToken,
+} from '../security/session';
+import type { Env } from '../types';
+
+export function getRegistryStub(env: Env) {
+  return env.ACCOUNT_REGISTRY.get(env.ACCOUNT_REGISTRY.idFromName('global-registry'));
+}
+
+export async function handleAuthRequest(request: Request, env: Env): Promise<Response | null> {
+  const url = new URL(request.url);
+  const { pathname } = url;
+  const isHttps = url.protocol === 'https:';
+
+  // 1. Current session info: GET /api/auth/me
+  if (pathname === '/api/auth/me' && request.method === 'GET') {
+    const googleConfigured = Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json(
+        { authenticated: false, googleConfigured, user: null, rooms: [] },
+        { headers: securityHeaders() }
+      );
+    }
+
+    const reg = getRegistryStub(env);
+    const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+    if (!res.ok) {
+      return Response.json(
+        { authenticated: false, googleConfigured, user: null, rooms: [] },
+        { headers: securityHeaders() }
+      );
+    }
+    const data = (await res.json()) as Record<string, unknown>;
+    return Response.json(
+      { authenticated: true, googleConfigured, ...data },
+      { headers: securityHeaders() }
+    );
+  }
+
+  // 2. Start Google OAuth 2.0 + PKCE: GET /api/auth/google
+  if (pathname === '/api/auth/google' && request.method === 'GET') {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      return Response.redirect(`${url.origin}/?notice=google_pending`, 302);
+    }
+
+    const state = generateToken(16);
+    const { verifier, challenge } = await createPkcePair();
+    const redirectUri = `${url.origin}/api/auth/google/callback`;
+
+    const googleAuthUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
+    googleAuthUrl.searchParams.set('client_id', env.GOOGLE_CLIENT_ID);
+    googleAuthUrl.searchParams.set('redirect_uri', redirectUri);
+    googleAuthUrl.searchParams.set('response_type', 'code');
+    googleAuthUrl.searchParams.set('scope', 'openid email profile');
+    googleAuthUrl.searchParams.set('state', state);
+    googleAuthUrl.searchParams.set('code_challenge', challenge);
+    googleAuthUrl.searchParams.set('code_challenge_method', 'S256');
+    googleAuthUrl.searchParams.set('prompt', 'select_account');
+
+    const tmpCookie = buildCookie(OAUTH_COOKIE, JSON.stringify({ state, verifier }), 600, isHttps);
+    return new Response(null, {
+      status: 302,
+      headers: {
+        Location: googleAuthUrl.toString(),
+        'Set-Cookie': tmpCookie,
+      },
+    });
+  }
+
+  // 3. Google OAuth callback: GET /api/auth/google/callback
+  if (pathname === '/api/auth/google/callback' && request.method === 'GET') {
+    if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) {
+      return Response.redirect(`${url.origin}/?notice=google_pending`, 302);
+    }
+
+    const code = url.searchParams.get('code');
+    const state = url.searchParams.get('state');
+    const cookies = parseCookies(request);
+    let stored: { state: string; verifier: string } | null = null;
+    try {
+      stored = cookies[OAUTH_COOKIE] ? JSON.parse(cookies[OAUTH_COOKIE]) : null;
+    } catch {
+      stored = null;
+    }
+
+    if (!code || !state || !stored || stored.state !== state) {
+      return Response.redirect(`${url.origin}/?notice=auth_failed`, 302);
+    }
+
+    const redirectUri = `${url.origin}/api/auth/google/callback`;
+    const tokenRes = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        client_id: env.GOOGLE_CLIENT_ID,
+        client_secret: env.GOOGLE_CLIENT_SECRET,
+        code,
+        code_verifier: stored.verifier,
+        grant_type: 'authorization_code',
+        redirect_uri: redirectUri,
+      }),
+    });
+
+    if (!tokenRes.ok) {
+      return Response.redirect(`${url.origin}/?notice=auth_failed`, 302);
+    }
+
+    const tokenJson = (await tokenRes.json()) as { access_token?: string };
+    if (!tokenJson.access_token) {
+      return Response.redirect(`${url.origin}/?notice=auth_failed`, 302);
+    }
+
+    const userInfoRes = await fetch('https://www.googleapis.com/oauth2/v3/userinfo', {
+      headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+    });
+    if (!userInfoRes.ok) {
+      return Response.redirect(`${url.origin}/?notice=auth_failed`, 302);
+    }
+
+    const profile = (await userInfoRes.json()) as {
+      sub: string;
+      email: string;
+      name?: string;
+      picture?: string;
+    };
+
+    const reg = getRegistryStub(env);
+    const upsertRes = await reg.fetch('https://registry/users/upsert-google', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        googleId: profile.sub,
+        email: profile.email,
+        name: profile.name || profile.email.split('@')[0],
+        avatarUrl: profile.picture || null,
+      }),
+    });
+
+    const { user } = (await upsertRes.json()) as { user: { id: string } };
+    const sessionJwt = await signSessionToken(
+      { uid: user.id, exp: Date.now() + 30 * 24 * 60 * 60 * 1000 },
+      env
+    );
+
+    const headers = new Headers({ Location: `${url.origin}/dashboard` });
+    headers.append('Set-Cookie', buildCookie(SESSION_COOKIE, sessionJwt, 30 * 24 * 3600, isHttps));
+    headers.append('Set-Cookie', buildCookie(OAUTH_COOKIE, '', 0, isHttps));
+
+    return new Response(null, { status: 302, headers });
+  }
+
+  // 4. Logout: POST /api/auth/logout
+  if (pathname === '/api/auth/logout' && request.method === 'POST') {
+    return Response.json(
+      { ok: true },
+      {
+        headers: {
+          'Set-Cookie': buildCookie(SESSION_COOKIE, '', 0, isHttps),
+          ...securityHeaders(),
+        },
+      }
+    );
+  }
+
+  // 5. Activate 7-day Pro Trial: POST /api/auth/trial
+  if (pathname === '/api/auth/trial' && request.method === 'POST') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json({ error: 'Inicia sesión con Google primero.' }, { status: 401 });
+    }
+    const reg = getRegistryStub(env);
+    const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}/trial`, {
+      method: 'POST',
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  return null;
+}

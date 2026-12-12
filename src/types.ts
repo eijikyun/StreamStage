@@ -1,0 +1,96 @@
+import type { AccountRegistry } from './account-registry';
+import type { PlanId } from './config/plans';
+import type { StreamRoom } from './room';
+
+export interface Env {
+  STREAM_ROOM: DurableObjectNamespace<StreamRoom>;
+  ACCOUNT_REGISTRY: DurableObjectNamespace<AccountRegistry>;
+  MEDIA_BUCKET?: R2Bucket;
+  ASSETS: Fetcher;
+  GOOGLE_CLIENT_ID?: string;
+  GOOGLE_CLIENT_SECRET?: string;
+  SESSION_SECRET?: string;
+}
+
+export interface UserProfile {
+  id: string;
+  googleId: string;
+  email: string;
+  name: string;
+  avatarUrl: string | null;
+  plan: PlanId;
+  trialEndsAt: number | null;
+  trialUsed: boolean;
+  createdAt: number;
+}
+
+export interface UserRoomSummary {
+  id: string;
+  title: string;
+  adminToken: string;
+  createdAt: number;
+}
+
+export type Role = 'admin' | 'mod' | 'overlay';
+export type MediaKind = 'image' | 'video' | 'audio' | 'text';
+
+export interface RoomTokens {
+  adminToken: string;
+  modToken: string;
+  overlayToken: string;
+}
+
+export interface RoomSettings {
+  allowModsLive: boolean;
+  mutedAll: boolean;
+  defaultDurationSec: number; // 0 = stay until removed
+}
+
+export interface RoomMeta {
+  roomId: string;
+  title: string;
+  createdAt: number;
+  tokens: RoomTokens;
+}
+
+export interface TrayItem {
+  id: string;
+  kind: MediaKind;
+  name: string;
+  sender: string;
+  createdAt: number;
+  url?: string;
+  r2Key?: string;
+  mimeType?: string;
+  text?: string;
+  textColor?: string;
+  bgColor?: string;
+  fontSize?: number;
+  aspectRatio?: number;
+}
+
+export interface StageItem extends TrayItem {
+  x: number; // percentage 0..100 of 1920x1080
+  y: number; // percentage 0..100
+  width: number; // percentage 0..100
+  height: number; // percentage 0..100
+  rotation: number; // degrees
+  zIndex: number;
+  opacity: number; // 0..1
+  volume: number; // 0..1
+  muted: boolean;
+  loop: boolean;
+  expiresAt?: number | null;
+}
+
+export interface PresenceInfo {
+  admins: number;
+  mods: number;
+  overlays: number;
+}
+
+export interface WsAttachment {
+  clientId: string;
+  role: Role;
+  name: string;
+}

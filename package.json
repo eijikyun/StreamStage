@@ -1,0 +1,19 @@
+{
+  "name": "streamstage",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Open-source real-time drag-and-drop overlay platform for streamers and moderators on Cloudflare Workers + Durable Objects + R2.",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8787",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250408.0",
+    "typescript": "^5.8.2",
+    "wrangler": "^4.10.0"
+  }
+}

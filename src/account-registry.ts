@@ -1,0 +1,242 @@
+import { DurableObject } from 'cloudflare:workers';
+import { getPlanLimits, type PlanId } from './config/plans';
+import type { Env, UserProfile, UserRoomSummary } from './types';
+
+const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+type UserRow = {
+  id: string;
+  google_id: string;
+  email: string;
+  name: string;
+  avatar_url: string | null;
+  plan: string;
+  trial_ends_at: number | null;
+  trial_used: number;
+  created_at: number;
+};
+
+type RoomRow = {
+  id: string;
+  title: string;
+  admin_token: string;
+  created_at: number;
+};
+
+export class AccountRegistry extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        google_id TEXT UNIQUE NOT NULL,
+        email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        avatar_url TEXT,
+        plan TEXT NOT NULL DEFAULT 'free',
+        trial_ends_at INTEGER,
+        trial_used INTEGER NOT NULL DEFAULT 0,
+        billing_customer_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS rooms (
+        id TEXT PRIMARY KEY,
+        owner_user_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        admin_token TEXT NOT NULL,
+        created_at INTEGER NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_rooms_owner ON rooms(owner_user_id);
+    `);
+  }
+
+  private normalizeUser(row: UserRow): UserProfile {
+    let plan = (row.plan as PlanId) || 'free';
+    if (plan === 'trial' && row.trial_ends_at && row.trial_ends_at <= Date.now()) {
+      plan = 'free';
+      this.ctx.storage.sql.exec("UPDATE users SET plan = 'free' WHERE id = ?", row.id);
+    }
+    return {
+      id: row.id,
+      googleId: row.google_id,
+      email: row.email,
+      name: row.name,
+      avatarUrl: row.avatar_url,
+      plan,
+      trialEndsAt: row.trial_ends_at,
+      trialUsed: Boolean(row.trial_used),
+      createdAt: row.created_at,
+    };
+  }
+
+  private getRoomsForUser(userId: string): UserRoomSummary[] {
+    const rows = this.ctx.storage.sql
+      .exec<RoomRow>(
+        'SELECT id, title, admin_token, created_at FROM rooms WHERE owner_user_id = ? ORDER BY created_at DESC',
+        userId
+      )
+      .toArray();
+    return rows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      adminToken: r.admin_token,
+      createdAt: r.created_at,
+    }));
+  }
+
+  override async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+
+    // Upsert user from Google OAuth
+    if (url.pathname === '/users/upsert-google' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        googleId: string;
+        email: string;
+        name: string;
+        avatarUrl?: string | null;
+      };
+
+      const existing = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE google_id = ?', body.googleId)
+        .toArray();
+
+      if (existing.length > 0) {
+        const u = existing[0];
+        this.ctx.storage.sql.exec(
+          'UPDATE users SET email = ?, name = ?, avatar_url = ? WHERE id = ?',
+          body.email,
+          body.name,
+          body.avatarUrl ?? null,
+          u.id
+        );
+        const updated = this.ctx.storage.sql
+          .exec<UserRow>('SELECT * FROM users WHERE id = ?', u.id)
+          .one();
+        return Response.json({ user: this.normalizeUser(updated) });
+      }
+
+      const id = `usr-${crypto.randomUUID().slice(0, 12)}`;
+      const now = Date.now();
+      this.ctx.storage.sql.exec(
+        'INSERT INTO users (id, google_id, email, name, avatar_url, plan, trial_used, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        id,
+        body.googleId,
+        body.email,
+        body.name,
+        body.avatarUrl ?? null,
+        'free',
+        0,
+        now
+      );
+
+      const created = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', id)
+        .one();
+      return Response.json({ user: this.normalizeUser(created) });
+    }
+
+    // Get user + rooms
+    const userMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)$/i);
+    if (userMatch && request.method === 'GET') {
+      const userId = userMatch[1];
+      const rows = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', userId)
+        .toArray();
+      if (!rows.length) {
+        return Response.json({ error: 'User not found' }, { status: 404 });
+      }
+      const user = this.normalizeUser(rows[0]);
+      const rooms = this.getRoomsForUser(user.id);
+      return Response.json({ user, limits: getPlanLimits(user.plan), rooms });
+    }
+
+    // Activate 7-day Pro Trial (once per Google account)
+    const trialMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/trial$/i);
+    if (trialMatch && request.method === 'POST') {
+      const userId = trialMatch[1];
+      const rows = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', userId)
+        .toArray();
+      if (!rows.length) return Response.json({ error: 'Not found' }, { status: 404 });
+
+      const user = this.normalizeUser(rows[0]);
+      if (user.plan === 'pro') {
+        return Response.json({ error: 'Ya tienes el plan Pro activo.' }, { status: 400 });
+      }
+      if (user.trialUsed) {
+        return Response.json({ error: 'Ya utilizaste tu prueba gratuita de 7 días.' }, { status: 400 });
+      }
+
+      const trialEndsAt = Date.now() + TRIAL_DURATION_MS;
+      this.ctx.storage.sql.exec(
+        "UPDATE users SET plan = 'trial', trial_ends_at = ?, trial_used = 1 WHERE id = ?",
+        trialEndsAt,
+        user.id
+      );
+
+      const updated = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', user.id)
+        .one();
+      return Response.json({
+        ok: true,
+        user: this.normalizeUser(updated),
+        limits: getPlanLimits('trial'),
+      });
+    }
+
+    // Register room under user account (enforces plan maxRooms)
+    if (url.pathname === '/rooms' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        userId: string;
+        roomId: string;
+        title: string;
+        adminToken: string;
+      };
+      const rows = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', body.userId)
+        .toArray();
+      if (!rows.length) return Response.json({ error: 'User not found' }, { status: 404 });
+
+      const user = this.normalizeUser(rows[0]);
+      const limits = getPlanLimits(user.plan);
+      const currentRooms = this.getRoomsForUser(user.id);
+
+      if (currentRooms.length >= limits.maxRooms) {
+        return Response.json(
+          {
+            error: `Tu plan ${limits.label} permite máximo ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}. Elimina una sala o mejora a Pro.`,
+            code: 'PLAN_LIMIT_ROOMS',
+          },
+          { status: 403 }
+        );
+      }
+
+      this.ctx.storage.sql.exec(
+        'INSERT INTO rooms (id, owner_user_id, title, admin_token, created_at) VALUES (?, ?, ?, ?, ?)',
+        body.roomId,
+        user.id,
+        body.title,
+        body.adminToken,
+        Date.now()
+      );
+      return Response.json({ ok: true });
+    }
+
+    // Delete room owned by user
+    const delMatch = url.pathname.match(/^\/rooms\/([a-z0-9-]+)$/i);
+    if (delMatch && request.method === 'DELETE') {
+      const roomId = delMatch[1];
+      const userId = url.searchParams.get('userId') || '';
+      this.ctx.storage.sql.exec(
+        'DELETE FROM rooms WHERE id = ? AND owner_user_id = ?',
+        roomId,
+        userId
+      );
+      return Response.json({ ok: true });
+    }
+
+    return new Response('Not found', { status: 404 });
+  }
+}

@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StreamStage: Moderación</title>
+    <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="stylesheet" href="/styles.css" />
+    <style>
+      .mod-main {
+        max-width: 1080px;
+        margin: 0 auto;
+        padding: 24px 20px 48px;
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+      .mod-grid {
+        display: grid;
+        grid-template-columns: 1fr 316px;
+        gap: 20px;
+        align-items: start;
+      }
+      @media (max-width: 860px) {
+        .mod-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+      .surface-card {
+        background: var(--surface);
+        border: 1px solid var(--border);
+        border-radius: 12px;
+        padding: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .surface-title {
+        margin: 0;
+        font-size: 14px;
+        font-weight: 600;
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-left">
+        <a class="brand" href="/">
+          <img src="/logo.svg" alt="StreamStage" />
+          <span>StreamStage</span>
+        </a>
+        <span class="divider-slash">/</span>
+        <span id="roomTitle" class="room-name">Moderación</span>
+        <span id="wsStatus" class="status-inline">
+          <span class="status-dot"></span>
+          <span id="wsStatusText">Conectando...</span>
+        </span>
+      </div>
+
+      <div class="topbar-right">
+        <span id="modeText" style="font-size: 12.5px; color: var(--muted)">Modo bandeja</span>
+        <input
+          id="modNameInput"
+          class="input"
+          style="width: 150px; height: 32px; font-size: 12.5px"
+          placeholder="@tu_usuario"
+        />
+      </div>
+    </header>
+
+    <main class="mod-main">
+      <!-- Live canvas only when streamer turns on "Mods en vivo" -->
+      <section id="liveStagePanel" class="surface-card" style="display: none">
+        <h2 class="surface-title">
+          <span>Lienzo en vivo</span>
+          <span style="font-size: 12px; font-weight: 400; color: var(--muted)">
+            Arrastra desde la bandeja o mueve los elementos aquí
+          </span>
+        </h2>
+        <div class="stage-container">
+          <div id="modStageCanvas" class="stage-canvas"></div>
+        </div>
+      </section>
+
+      <div class="mod-grid">
+        <section class="surface-card">
+          <h2 class="surface-title">Enviar al directo</h2>
+
+          <div id="dropzone" class="dropzone">
+            <div style="font-weight: 500; font-size: 14px; color: var(--text)">
+              Arrastra un archivo, haz clic o pulsa Ctrl+V
+            </div>
+            <div style="font-size: 12.5px; color: var(--muted); margin-top: 6px">
+              PNG, JPG, WebP, GIF, MP4, WebM, MP3, OGG o WAV (máx. 20 MB)
+            </div>
+            <input
+              id="fileInput"
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif,video/mp4,video/webm,audio/mpeg,audio/ogg,audio/wav"
+              hidden
+            />
+          </div>
+
+          <div style="display: flex; gap: 8px">
+            <input
+              id="textInput"
+              class="input"
+              maxlength="200"
+              placeholder="O escribe un texto para mostrar en pantalla..."
+            />
+            <button id="sendTextBtn" class="btn btn-primary" type="button">Enviar</button>
+          </div>
+        </section>
+
+        <aside class="surface-card">
+          <h2 class="surface-title">
+            <span>Bandeja</span>
+            <span id="trayCount" class="count-pill">0</span>
+          </h2>
+          <div id="trayList" style="display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto">
+            <div class="empty-state">La bandeja está vacía.</div>
+          </div>
+        </aside>
+      </div>
+    </main>
+
+    <script type="module">
+      import {
+        InteractiveStage,
+        RoomSocket,
+        sendTextMeme,
+        showToast,
+        uploadMedia,
+      } from '/shared.js';
+
+      const params = new URLSearchParams(location.search);
+      const roomId = params.get('room');
+      const token = params.get('token');
+
+      if (!roomId || !token) {
+        document.body.innerHTML = '<div class="empty-state" style="padding:80px">Enlace de moderación inválido.</div>';
+        throw new Error('Missing room or token');
+      }
+
+      const els = {
+        roomTitle: document.getElementById('roomTitle'),
+        wsStatus: document.getElementById('wsStatus'),
+        wsStatusText: document.getElementById('wsStatusText'),
+        modeText: document.getElementById('modeText'),
+        modNameInput: document.getElementById('modNameInput'),
+        liveStagePanel: document.getElementById('liveStagePanel'),
+        modStageCanvas: document.getElementById('modStageCanvas'),
+        dropzone: document.getElementById('dropzone'),
+        fileInput: document.getElementById('fileInput'),
+        textInput: document.getElementById('textInput'),
+        sendTextBtn: document.getElementById('sendTextBtn'),
+        trayList: document.getElementById('trayList'),
+        trayCount: document.getElementById('trayCount'),
+      };
+
+      els.modNameInput.value = localStorage.getItem('streamstage_mod_name') || '';
+      els.modNameInput.addEventListener('input', () => {
+        localStorage.setItem('streamstage_mod_name', els.modNameInput.value.trim());
+      });
+
+      function getSender() {
+        return els.modNameInput.value.trim().replace(/^@/, '') || 'mod';
+      }
+
+      let allowModsLive = false;
+      let tray = new Map();
+
+      const stage = new InteractiveStage({
+        canvasEl: els.modStageCanvas,
+        canEdit: false,
+        onUpdate: (id, patch, commit) => socket.send({ type: 'stage:update', id, patch, commit }),
+        onRemove: (id) => socket.send({ type: 'stage:remove', id }),
+        onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
+        onDropLocalFile: (file) => handleUpload(file),
+      });
+
+      function applyModeUI() {
+        els.liveStagePanel.style.display = allowModsLive ? 'flex' : 'none';
+        stage.setCanEdit(allowModsLive);
+        els.modeText.textContent = allowModsLive ? 'Mods en vivo activo' : 'Modo bandeja';
+        els.modeText.style.color = allowModsLive ? 'var(--emerald)' : 'var(--muted)';
+        renderTray();
+      }
+
+      function renderTray() {
+        const list = Array.from(tray.values()).reverse();
+        els.trayCount.textContent = String(list.length);
+        els.trayList.innerHTML = '';
+
+        if (!list.length) {
+          els.trayList.innerHTML = '<div class="empty-state">La bandeja está vacía.</div>';
+          return;
+        }
+
+        for (const item of list) {
+          const card = document.createElement('div');
+          card.className = 'tray-card';
+          card.draggable = allowModsLive;
+          card.addEventListener('dragstart', (e) => {
+            if (!allowModsLive) return;
+            e.dataTransfer.setData('text/x-streamstage-tray', item.id);
+          });
+
+          const preview = document.createElement('div');
+          preview.className = 'tray-preview';
+          preview.style.height = '88px';
+          if (item.kind === 'image') {
+            const img = document.createElement('img');
+            img.src = item.url;
+            preview.appendChild(img);
+          } else if (item.kind === 'video') {
+            preview.textContent = `Video: ${item.name}`;
+          } else if (item.kind === 'audio') {
+            preview.textContent = `Audio: ${item.name}`;
+          } else {
+            preview.textContent = item.text || item.name;
+          }
+
+          if (allowModsLive) {
+            const sendBtn = document.createElement('button');
+            sendBtn.type = 'button';
+            sendBtn.className = 'tray-quick-send';
+            sendBtn.title = 'Poner en vivo';
+            sendBtn.textContent = '↗';
+            sendBtn.onclick = () => socket.send({ type: 'stage:spawn', trayId: item.id, x: 50, y: 50 });
+            preview.appendChild(sendBtn);
+          }
+
+          const footer = document.createElement('div');
+          footer.className = 'tray-footer';
+          const sender = document.createElement('span');
+          sender.className = 'tray-sender';
+          sender.textContent = item.sender.startsWith('@') ? item.sender : `@${item.sender}`;
+          footer.append(sender);
+
+          card.append(preview, footer);
+          els.trayList.append(card);
+        }
+      }
+
+      async function handleUpload(file) {
+        try {
+          showToast('Subiendo...');
+          await uploadMedia({ roomId, token, file, sender: getSender(), autoSpawn: allowModsLive });
+          showToast(allowModsLive ? 'Enviado al directo' : 'Enviado a la bandeja');
+        } catch (err) {
+          showToast(err.message, 3200);
+        }
+      }
+
+      const socket = new RoomSocket({
+        roomId,
+        token,
+        name: getSender(),
+        onStatus: (st) => {
+          if (st === 'revoked') {
+            els.wsStatus.className = 'status-inline warn';
+            els.wsStatusText.textContent = 'Enlace revocado';
+            showToast('El enlace de mods fue rotado. Pide el nuevo enlace.', 5000);
+            return;
+          }
+          els.wsStatus.className = 'status-inline' + (st === 'connected' ? ' online' : ' warn');
+          els.wsStatusText.textContent = st === 'connected' ? 'Conectado' : 'Reconectando...';
+        },
+        onMessage: (msg) => {
+          switch (msg.type) {
+            case 'sync':
+              els.roomTitle.textContent = msg.title || 'Moderación';
+              allowModsLive = Boolean(msg.settings?.allowModsLive);
+              tray = new Map((msg.tray || []).map((i) => [i.id, i]));
+              stage.setItems(msg.stage || []);
+              applyModeUI();
+              break;
+            case 'tray:added':
+              tray.set(msg.item.id, msg.item);
+              renderTray();
+              break;
+            case 'tray:removed':
+              tray.delete(msg.id);
+              renderTray();
+              break;
+            case 'tray:cleared':
+              tray.clear();
+              renderTray();
+              break;
+            case 'stage:added':
+            case 'stage:updated':
+              stage.upsertItem(msg.item);
+              break;
+            case 'stage:removed':
+              stage.removeItem(msg.id);
+              break;
+            case 'room:settings':
+              allowModsLive = Boolean(msg.settings?.allowModsLive);
+              if (msg.stage) stage.setItems(msg.stage);
+              applyModeUI();
+              break;
+            case 'room:panic':
+              stage.clearAll();
+              showToast('El streamer limpió la pantalla');
+              break;
+          }
+        },
+      });
+
+      els.dropzone.onclick = () => els.fileInput.click();
+      els.fileInput.addEventListener('change', () => {
+        const file = els.fileInput.files?.[0];
+        if (file) handleUpload(file);
+        els.fileInput.value = '';
+      });
+
+      els.dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        els.dropzone.classList.add('drag-over');
+      });
+      els.dropzone.addEventListener('dragleave', () => els.dropzone.classList.remove('drag-over'));
+      els.dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        els.dropzone.classList.remove('drag-over');
+        const file = e.dataTransfer?.files?.[0];
+        if (file) handleUpload(file);
+      });
+
+      window.addEventListener('paste', (e) => {
+        const items = e.clipboardData?.items;
+        if (!items) return;
+        for (const it of items) {
+          if (it.kind === 'file') {
+            const file = it.getAsFile();
+            if (file) {
+              handleUpload(file);
+              break;
+            }
+          }
+        }
+      });
+
+      els.sendTextBtn.addEventListener('click', async () => {
+        const text = els.textInput.value.trim();
+        if (!text) return;
+        els.textInput.value = '';
+        try {
+          await sendTextMeme({
+            roomId,
+            token,
+            text,
+            sender: getSender(),
+            textColor: '#ffffff',
+            bgColor: '#111827',
+            autoSpawn: allowModsLive,
+          });
+          showToast(allowModsLive ? 'Texto en vivo' : 'Texto enviado a la bandeja');
+        } catch (err) {
+          showToast(err.message);
+        }
+      });
+
+      els.textInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') els.sendTextBtn.click();
+      });
+    </script>
+  </body>
+</html>
