@@ -8,7 +8,10 @@ import {
   sanitizePlainText,
   sanitizeRoomTitle,
 } from './security/validation';
+import { getPlanLimits, type PlanLimits } from './config/plans';
+import { SESSION_UID_HEADER } from './types';
 import type {
+  AuthVia,
   Env,
   ModEntry,
   ModLevel,
@@ -46,6 +49,15 @@ function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
 }
 
+/** Hard ceiling when media lives in the Durable Object's SQLite (no R2). */
+const SQLITE_MAX_ROOM_BYTES = 40 * 1024 * 1024;
+const LIMITS_CACHE_MS = 60 * 1000;
+/** Rooms younger than this skip the "still registered?" check (registry insert happens right after /init). */
+const REGISTRY_GRACE_MS = 60 * 1000;
+
+type AuthResult = { role: Role; via: AuthVia };
+type MediaRow = { key: string; size: number; created_at: number; src: 'sqlite' | 'r2' };
+
 const DEFAULT_SETTINGS: RoomSettings = {
   allowModsLive: false,
   mutedAll: false,
@@ -64,9 +76,17 @@ export class StreamRoom extends DurableObject<Env> {
   private previewActive = false;
   private topZ = 1;
   private loaded = false;
+  /** True when the owner deleted this room from their account: every access is refused. */
+  private disabled = false;
+  private registryChecked = false;
+  private limitsCache: { limits: PlanLimits; at: number } | null = null;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.ensureTables();
+  }
+
+  private ensureTables(): void {
     this.ctx.storage.sql.exec(`
       CREATE TABLE IF NOT EXISTS media_blobs (
         key TEXT PRIMARY KEY,
@@ -74,12 +94,63 @@ export class StreamRoom extends DurableObject<Env> {
         data BLOB NOT NULL,
         size INTEGER NOT NULL,
         created_at INTEGER NOT NULL
-      )
+      );
+      CREATE TABLE IF NOT EXISTS media_r2 (
+        key TEXT PRIMARY KEY,
+        size INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      );
     `);
   }
 
+  private getRegistry() {
+    return this.env.ACCOUNT_REGISTRY.get(this.env.ACCOUNT_REGISTRY.idFromName('global-registry'));
+  }
+
+  /**
+   * Owner's plan limits (cached 60 s). Returns null if the registry could not be reached,
+   * so destructive decisions (evicting media) are skipped instead of using wrong limits.
+   */
+  private async getOwnerLimits(): Promise<PlanLimits | null> {
+    if (!this.meta?.ownerUserId) return getPlanLimits('free');
+    if (this.limitsCache && Date.now() - this.limitsCache.at < LIMITS_CACHE_MS) {
+      return this.limitsCache.limits;
+    }
+    try {
+      const res = await this.getRegistry().fetch(
+        `https://registry/users/${encodeURIComponent(this.meta.ownerUserId)}`
+      );
+      if (!res.ok) return this.limitsCache?.limits ?? null;
+      const data = (await res.json()) as { limits?: PlanLimits };
+      if (!data.limits) return this.limitsCache?.limits ?? null;
+      this.limitsCache = { limits: data.limits, at: Date.now() };
+      // Plan downgraded: turn off features the new plan doesn't include
+      if (!data.limits.allowModsLive && this.settings.allowModsLive) {
+        this.settings.allowModsLive = false;
+        await this.persistState();
+        this.broadcast({ type: 'room:settings', settings: this.settings, stage: Array.from(this.stage.values()) });
+      }
+      return data.limits;
+    } catch {
+      return this.limitsCache?.limits ?? null;
+    }
+  }
+
+  /** Feature gates use the free plan when limits are unknown (fail closed). */
+  private async getGateLimits(): Promise<PlanLimits> {
+    return (await this.getOwnerLimits()) ?? getPlanLimits('free');
+  }
+
+  private async modsLiveAllowed(): Promise<boolean> {
+    if (!this.settings.allowModsLive) return false;
+    return (await this.getGateLimits()).allowModsLive;
+  }
+
   private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return;
+    if (this.loaded) {
+      await this.checkStillRegistered(); // no-op once checked
+      return;
+    }
     const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
@@ -106,7 +177,39 @@ export class StreamRoom extends DurableObject<Env> {
     }
     this.topZ = topZ ?? 1;
     this.pruneExpired(false);
+    this.disabled = Boolean(await this.ctx.storage.get<boolean>('disabled'));
+    if (this.meta && !this.meta.tokens.dockToken) {
+      this.meta.tokens.dockToken = generateToken(24);
+      await this.ctx.storage.put('meta', this.meta);
+    }
     this.loaded = true;
+    await this.checkStillRegistered();
+  }
+
+  /**
+   * Rooms "deleted" before rooms were really destroyed kept working with their admin link.
+   * Once per instance, confirm an owned room is still registered; if not, lock it.
+   */
+  private async checkStillRegistered(): Promise<void> {
+    if (this.registryChecked || this.disabled || !this.meta?.ownerUserId) return;
+    if (Date.now() - this.meta.createdAt < REGISTRY_GRACE_MS) return;
+    this.registryChecked = true;
+    try {
+      const res = await this.getRegistry().fetch(
+        `https://registry/rooms/${encodeURIComponent(this.meta.roomId)}/exists`
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { exists?: boolean };
+      if (data.exists === false) {
+        this.disabled = true;
+        await this.ctx.storage.put('disabled', true);
+        for (const ws of this.ctx.getWebSockets()) {
+          try { ws.close(4004, 'Room deleted'); } catch {}
+        }
+      }
+    } catch {
+      this.registryChecked = false; // retry on the next request
+    }
   }
 
   private getAllowedModsList(): ModEntry[] {
@@ -152,12 +255,35 @@ export class StreamRoom extends DurableObject<Env> {
     }
   }
 
-  private resolveRole(token: string | null): Role | null {
-    if (!token || !this.meta) return null;
-    if (constantTimeEqual(token, this.meta.tokens.adminToken)) return 'admin';
-    if (constantTimeEqual(token, this.meta.tokens.modToken)) return 'mod';
-    if (constantTimeEqual(token, this.meta.tokens.overlayToken)) return 'overlay';
+  /**
+   * Who is calling. In rooms with an owner, admin requires the owner's signed session
+   * (the admin token alone is not enough), or the rotatable OBS dock link.
+   */
+  private resolveAuth(token: string | null, uid: string | null): AuthResult | null {
+    if (!this.meta || this.disabled) return null;
+    const t = this.meta.tokens;
+    const owner = this.meta.ownerUserId;
+    const isOwner = Boolean(owner && uid && uid === owner);
+    if (token) {
+      if (constantTimeEqual(token, t.adminToken)) {
+        if (!owner) return { role: 'admin', via: 'legacy' };
+        return isOwner ? { role: 'admin', via: 'owner' } : null;
+      }
+      if (t.dockToken && constantTimeEqual(token, t.dockToken)) return { role: 'admin', via: 'dock' };
+      if (constantTimeEqual(token, t.modToken)) return { role: 'mod', via: 'token' };
+      if (constantTimeEqual(token, t.overlayToken)) return { role: 'overlay', via: 'token' };
+    }
+    if (isOwner) return { role: 'admin', via: 'owner' };
     return null;
+  }
+
+  private resolveRole(token: string | null, uid: string | null): Role | null {
+    return this.resolveAuth(token, uid)?.role ?? null;
+  }
+
+  /** Owner session or legacy room: may rotate links and destroy. Dock-link admins may not. */
+  private canManage(auth: AuthResult | null): boolean {
+    return auth?.role === 'admin' && (auth.via === 'owner' || auth.via === 'legacy');
   }
 
   private getPresence(): PresenceInfo {
@@ -209,8 +335,103 @@ export class StreamRoom extends DurableObject<Env> {
     return changed;
   }
 
+  // --- Media accounting (SQLite blobs and R2 objects share one per-room quota) ---
+
+  private listMedia(): MediaRow[] {
+    return this.ctx.storage.sql
+      .exec<MediaRow>(
+        `SELECT key, size, created_at, 'sqlite' AS src FROM media_blobs
+         UNION ALL
+         SELECT key, size, created_at, 'r2' AS src FROM media_r2
+         ORDER BY created_at ASC`
+      )
+      .toArray();
+  }
+
+  /** Deletes media files and every tray/queue/stage item that pointed at them. */
+  private async deleteMedia(rows: MediaRow[]): Promise<void> {
+    if (!rows.length) return;
+    const keys = new Set(rows.map((r) => r.key));
+    const r2Keys = rows.filter((r) => r.src === 'r2').map((r) => r.key);
+    for (const r of rows) {
+      this.ctx.storage.sql.exec(
+        r.src === 'r2' ? 'DELETE FROM media_r2 WHERE key = ?' : 'DELETE FROM media_blobs WHERE key = ?',
+        r.key
+      );
+    }
+    if (r2Keys.length && this.env.MEDIA_BUCKET) {
+      for (let i = 0; i < r2Keys.length; i += 1000) {
+        await this.env.MEDIA_BUCKET.delete(r2Keys.slice(i, i + 1000));
+      }
+    }
+    let changed = false;
+    for (const [id, item] of this.tray) {
+      if (item.r2Key && keys.has(item.r2Key)) {
+        this.tray.delete(id);
+        this.broadcast({ type: 'tray:removed', id }, ['admin', 'mod']);
+        changed = true;
+      }
+    }
+    for (const [id, item] of this.approvalQueue) {
+      if (item.r2Key && keys.has(item.r2Key)) {
+        this.approvalQueue.delete(id);
+        this.broadcast({ type: 'queue:removed', id }, ['admin']);
+        changed = true;
+      }
+    }
+    for (const [id, item] of this.stage) {
+      if (item.r2Key && keys.has(item.r2Key)) {
+        this.stage.delete(id);
+        this.broadcast({ type: 'stage:removed', id });
+        changed = true;
+      }
+    }
+    if (changed) await this.persistState();
+  }
+
+  private storageCapBytes(limits: PlanLimits, src: 'sqlite' | 'r2'): number {
+    return src === 'sqlite' ? Math.min(limits.maxRoomStorageBytes, SQLITE_MAX_ROOM_BYTES) : limits.maxRoomStorageBytes;
+  }
+
+  /**
+   * Makes room for `incoming` bytes under the owner's plan quota, evicting the oldest files (FIFO).
+   * Returns false if the file alone is bigger than the quota.
+   */
+  private async reserveStorage(incoming: number, src: 'sqlite' | 'r2'): Promise<boolean> {
+    const limits = await this.getOwnerLimits();
+    // Registry unreachable: never evict on unknown limits; still enforce the SQLite hard ceiling
+    const cap = limits ? this.storageCapBytes(limits, src) : src === 'sqlite' ? SQLITE_MAX_ROOM_BYTES : null;
+    if (cap === null) return true;
+    if (incoming > cap) return false;
+    const rows = this.listMedia();
+    let total = rows.reduce((sum, r) => sum + Number(r.size), 0);
+    const evict: MediaRow[] = [];
+    for (const r of rows) {
+      if (total + incoming <= cap) break;
+      evict.push(r);
+      total -= Number(r.size);
+    }
+    await this.deleteMedia(evict);
+    return true;
+  }
+
+  /** Deletes media older than the plan's retention window (0 = keep forever). */
+  private async pruneMediaByRetention(): Promise<void> {
+    const limits = await this.getOwnerLimits();
+    if (!limits || limits.mediaRetentionHours <= 0) return;
+    const cutoff = Date.now() - limits.mediaRetentionHours * 3600 * 1000;
+    await this.deleteMedia(this.listMedia().filter((r) => r.created_at <= cutoff));
+  }
+
+  private async nextMediaExpiry(): Promise<number | null> {
+    const limits = await this.getOwnerLimits();
+    if (!limits || limits.mediaRetentionHours <= 0) return null;
+    const oldest = this.listMedia()[0];
+    return oldest ? oldest.created_at + limits.mediaRetentionHours * 3600 * 1000 : null;
+  }
+
   private async scheduleNextAlarm(): Promise<void> {
-    let earliest: number | null = null;
+    let earliest: number | null = await this.nextMediaExpiry();
     for (const item of this.stage.values()) {
       if (item.expiresAt && (earliest === null || item.expiresAt < earliest)) {
         earliest = item.expiresAt;
@@ -228,6 +449,8 @@ export class StreamRoom extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     await this.ensureLoaded();
+    if (this.disabled || !this.meta) return;
+    await this.pruneMediaByRetention();
     let changed = this.pruneExpired(true);
 
     const now = Date.now();
@@ -249,20 +472,39 @@ export class StreamRoom extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     await this.ensureLoaded();
     const url = new URL(request.url);
+    // Set only by our Worker from the signed session cookie (stripped from client requests)
+    const uid = request.headers.get(SESSION_UID_HEADER) || null;
 
     // WebSocket upgrade
     if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
       const token = url.searchParams.get('token');
-      const role = this.resolveRole(token);
-      if (!role) {
+      const auth = this.resolveAuth(token, uid);
+      if (!auth) {
         return new Response('Invalid or expired room token', { status: 401 });
       }
+      const role = auth.role;
       const rawName = sanitizeDisplayName(url.searchParams.get('name'), '');
       // Strictly trust server-verified email injected from HttpOnly session cookie (anti-spoofing)
       const verifiedEmail = (request.headers.get('X-Verified-Email') ?? '').trim().toLowerCase();
       const modLevel = role === 'mod' ? this.getModLevel(verifiedEmail) : role === 'admin' ? 'modexpert' : undefined;
       if (role === 'mod' && !modLevel) {
         return new Response('Moderator email not authorized', { status: 403 });
+      }
+
+      // Plan quota: concurrent moderators (the same mod reconnecting doesn't count twice)
+      if (role === 'mod') {
+        const limits = await this.getGateLimits();
+        const others = new Set<string>();
+        for (const sock of this.ctx.getWebSockets('mod')) {
+          const a = sock.deserializeAttachment() as WsAttachment | null;
+          if (a?.email && a.email !== verifiedEmail) others.add(a.email);
+        }
+        if (others.size >= limits.maxConcurrentMods) {
+          return new Response(
+            `El plan ${limits.label} de esta sala permite ${limits.maxConcurrentMods} ${limits.maxConcurrentMods === 1 ? 'moderador' : 'moderadores'} a la vez.`,
+            { status: 429 }
+          );
+        }
       }
       const name = rawName || (role === 'admin' ? 'Streamer' : role === 'mod' ? 'Mod' : 'OBS');
 
@@ -275,9 +517,10 @@ export class StreamRoom extends DurableObject<Env> {
         name,
         email: verifiedEmail || undefined,
         modLevel: modLevel ?? undefined,
+        via: auth.via,
       };
 
-      this.ctx.acceptWebSocket(server, [role]);
+      this.ctx.acceptWebSocket(server, [role, `via:${auth.via}`]);
       server.serializeAttachment(attachment);
 
       this.pruneExpired(false);
@@ -291,7 +534,7 @@ export class StreamRoom extends DurableObject<Env> {
           modLevel: attachment.modLevel,
           roomId: this.meta!.roomId,
           title: this.meta!.title,
-          settings: this.settings,
+          settings: { ...this.settings, allowModsLive: await this.modsLiveAllowed() },
           stage: Array.from(this.stage.values()),
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
           queue: role === 'admin' ? Array.from(this.approvalQueue.values()) : [],
@@ -314,6 +557,9 @@ export class StreamRoom extends DurableObject<Env> {
         ownerUserId?: string;
         ownerEmail?: string;
       };
+      if (this.disabled) {
+        return Response.json({ error: 'Room deleted' }, { status: 410 });
+      }
       if (!this.meta) {
         this.meta = {
           roomId: body.roomId || `stage-${generateToken(4)}`,
@@ -326,8 +572,10 @@ export class StreamRoom extends DurableObject<Env> {
             modToken: generateToken(18),
             modCode: generateModCode(),
             overlayToken: generateToken(24),
+            dockToken: generateToken(24),
           },
         };
+        this.registryChecked = true;
         await this.ctx.storage.put('meta', this.meta);
         await this.persistState();
       } else if (!this.meta.tokens.modCode) {
@@ -339,27 +587,72 @@ export class StreamRoom extends DurableObject<Env> {
 
     if (url.pathname === '/verify' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { token?: string };
-      const role = this.resolveRole(body.token ?? null);
-      if (!role || !this.meta) {
-        return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+      const auth = this.resolveAuth(body.token || null, uid);
+      if (!auth || !this.meta) {
+        return Response.json(
+          { ok: false, error: 'Unauthorized', ownerOnly: Boolean(this.meta?.ownerUserId && !this.disabled) },
+          { status: 401 }
+        );
       }
       if (!this.meta.tokens.modCode) {
         this.meta.tokens.modCode = generateModCode();
         await this.ctx.storage.put('meta', this.meta);
       }
+      const t = this.meta.tokens;
+      let tokens: Partial<RoomMeta['tokens']> | undefined;
+      if (auth.role === 'admin') {
+        // Dock-link admins get what the studio needs to run, but not the links that control access
+        tokens = this.canManage(auth)
+          ? t
+          : { modToken: t.modToken, modCode: t.modCode, overlayToken: t.overlayToken };
+      }
       return Response.json({
         ok: true,
-        role,
+        role: auth.role,
+        via: auth.via,
+        canManage: this.canManage(auth),
         roomId: this.meta.roomId,
         title: this.meta.title,
         ownerUserId: this.meta.ownerUserId,
-        tokens: role === 'admin' ? this.meta.tokens : undefined,
+        tokens,
       });
+    }
+
+    // Really delete the room: only the owner's session can do it
+    if (url.pathname === '/destroy' && request.method === 'POST') {
+      if (!this.meta || !this.meta.ownerUserId || uid !== this.meta.ownerUserId) {
+        return Response.json({ error: 'Forbidden' }, { status: 403 });
+      }
+      for (const ws of this.ctx.getWebSockets()) {
+        try { ws.close(4004, 'Room deleted'); } catch {}
+      }
+      if (this.env.MEDIA_BUCKET) {
+        const prefix = `rooms/${this.meta.roomId}/`;
+        let cursor: string | undefined;
+        do {
+          const page = await this.env.MEDIA_BUCKET.list({ prefix, cursor });
+          const keys = page.objects.map((o) => o.key);
+          if (keys.length) await this.env.MEDIA_BUCKET.delete(keys);
+          cursor = page.truncated ? page.cursor : undefined;
+        } while (cursor);
+      }
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      this.ensureTables();
+      await this.ctx.storage.put('disabled', true);
+      this.meta = null;
+      this.disabled = true;
+      this.stage.clear();
+      this.tray.clear();
+      this.approvalQueue.clear();
+      this.alerts.clear();
+      this.allowedMods.clear();
+      return Response.json({ ok: true });
     }
 
     if (url.pathname === '/check-mod-email' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { email?: string };
-      if (!this.meta) return Response.json({ allowed: false, error: 'Sala no encontrada' }, { status: 404 });
+      if (!this.meta || this.disabled) return Response.json({ allowed: false, error: 'Sala no encontrada' }, { status: 404 });
       return Response.json({
         allowed: this.isModEmailAllowed(body.email),
         title: this.meta.title,
@@ -368,7 +661,7 @@ export class StreamRoom extends DurableObject<Env> {
 
     if (url.pathname === '/verify-mod-code' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as { code?: string; email?: string };
-      if (!this.meta) {
+      if (!this.meta || this.disabled) {
         return Response.json({ error: 'Sala no encontrada' }, { status: 404 });
       }
       if (!this.isModEmailAllowed(body.email)) {
@@ -412,25 +705,34 @@ export class StreamRoom extends DurableObject<Env> {
     if (url.pathname === '/regenerate-token' && request.method === 'POST') {
       const body = (await request.json().catch(() => ({}))) as {
         adminToken?: string;
-        target?: 'modToken' | 'overlayToken';
+        target?: 'modToken' | 'overlayToken' | 'dockToken';
       };
-      if (this.resolveRole(body.adminToken ?? null) !== 'admin' || !this.meta) {
-        return Response.json({ error: 'Forbidden' }, { status: 403 });
+      const auth = this.resolveAuth(body.adminToken || null, uid);
+      if (!this.canManage(auth) || !this.meta) {
+        return Response.json(
+          { error: 'Solo el dueño de la sala, con su sesión iniciada, puede rotar enlaces.' },
+          { status: 403 }
+        );
       }
-      if (body.target !== 'modToken' && body.target !== 'overlayToken') {
+      if (body.target !== 'modToken' && body.target !== 'overlayToken' && body.target !== 'dockToken') {
         return Response.json({ error: 'Invalid target token' }, { status: 400 });
       }
 
-      const newToken = generateToken(body.target === 'overlayToken' ? 24 : 18);
+      const newToken = generateToken(body.target === 'modToken' ? 18 : 24);
       this.meta.tokens[body.target] = newToken;
       if (body.target === 'modToken') {
         this.meta.tokens.modCode = generateModCode();
       }
       await this.ctx.storage.put('meta', this.meta);
 
-      // Disconnect existing sockets of the rotated role
-      const targetRole: Role = body.target === 'modToken' ? 'mod' : 'overlay';
+      // Disconnect existing sockets that used the rotated link
+      const targetRole: Role = body.target === 'modToken' ? 'mod' : body.target === 'overlayToken' ? 'overlay' : 'admin';
       for (const ws of this.ctx.getWebSockets(targetRole)) {
+        if (targetRole === 'admin') {
+          // Dock rotation kicks every admin that isn't the owner's session (incl. sockets from before this change)
+          const a = ws.deserializeAttachment() as WsAttachment | null;
+          if (a?.via === 'owner' || a?.via === 'legacy') continue;
+        }
         try {
           ws.close(4001, 'Token regenerated by streamer');
         } catch {
@@ -449,7 +751,7 @@ export class StreamRoom extends DurableObject<Env> {
         item?: TrayItem;
         autoSpawn?: boolean;
       };
-      const role = this.resolveRole(body.token ?? null);
+      const role = this.resolveRole(body.token || null, uid);
       if (role !== 'admin' && role !== 'mod') {
         return Response.json({ error: 'Unauthorized' }, { status: 401 });
       }
@@ -498,7 +800,7 @@ export class StreamRoom extends DurableObject<Env> {
       this.tray.set(body.item.id, body.item);
 
       let spawned: StageItem | null = null;
-      if (body.autoSpawn && (role === 'admin' || this.settings.allowModsLive)) {
+      if (body.autoSpawn && (role === 'admin' || (await this.modsLiveAllowed()))) {
         // Spawn in the left off-screen backstage margin so it never interrupts the live stream
         spawned = this.createStageItemFromTray(body.item, -14, 24);
         this.stage.set(spawned.id, spawned);
@@ -520,33 +822,20 @@ export class StreamRoom extends DurableObject<Env> {
       const key = url.searchParams.get('key') || '';
       const mime = url.searchParams.get('mime') || 'application/octet-stream';
       const token = url.searchParams.get('token');
-      const role = this.resolveRole(token);
+      const role = this.resolveRole(token, uid);
       if (role !== 'admin' && role !== 'mod') {
         return new Response('Unauthorized', { status: 401 });
       }
-      if (!key) return new Response('Missing key', { status: 400 });
+      if (!key || !this.meta || !key.startsWith(`rooms/${this.meta.roomId}/`)) {
+        return new Response('Invalid key', { status: 400 });
+      }
 
       const buf = new Uint8Array(await request.arrayBuffer());
       const now = Date.now();
 
-      // Hard per-room storage cap (40 MB): auto-evict oldest blobs first
-      const MAX_ROOM_BYTES = 40 * 1024 * 1024;
-      const totalRow = this.ctx.storage.sql
-        .exec<{ total: number }>('SELECT COALESCE(SUM(size), 0) AS total FROM media_blobs')
-        .one();
-      let currentTotal = Number(totalRow?.total ?? 0);
-
-      if (currentTotal + buf.byteLength > MAX_ROOM_BYTES) {
-        const oldRows = this.ctx.storage.sql
-          .exec<{ key: string; size: number }>(
-            'SELECT key, size FROM media_blobs ORDER BY created_at ASC'
-          )
-          .toArray();
-        for (const r of oldRows) {
-          this.ctx.storage.sql.exec('DELETE FROM media_blobs WHERE key = ?', r.key);
-          currentTotal -= Number(r.size);
-          if (currentTotal + buf.byteLength <= MAX_ROOM_BYTES) break;
-        }
+      // Per-room quota from the owner's plan (capped at 40 MB in SQLite mode): evict oldest first
+      if (!(await this.reserveStorage(buf.byteLength, 'sqlite'))) {
+        return new Response('Room storage quota exceeded', { status: 413 });
       }
 
       this.ctx.storage.sql.exec(
@@ -557,11 +846,38 @@ export class StreamRoom extends DurableObject<Env> {
         buf.byteLength,
         now
       );
+      await this.scheduleNextAlarm();
 
       return Response.json({ ok: true, size: buf.byteLength });
     }
 
+    // R2 mode: reserve quota and record the object BEFORE the Worker writes it to R2
+    if (url.pathname === '/media-register' && request.method === 'POST') {
+      const body = (await request.json().catch(() => ({}))) as { key?: string; size?: number; token?: string };
+      const role = this.resolveRole(body.token || null, uid);
+      if (role !== 'admin' && role !== 'mod') {
+        return Response.json({ error: 'Unauthorized' }, { status: 401 });
+      }
+      const key = String(body.key ?? '');
+      const size = Number(body.size ?? 0);
+      if (!this.meta || !key.startsWith(`rooms/${this.meta.roomId}/`) || !Number.isFinite(size) || size <= 0) {
+        return Response.json({ error: 'Invalid media' }, { status: 400 });
+      }
+      if (!(await this.reserveStorage(size, 'r2'))) {
+        return Response.json({ error: 'Room storage quota exceeded' }, { status: 413 });
+      }
+      this.ctx.storage.sql.exec(
+        'INSERT OR REPLACE INTO media_r2 (key, size, created_at) VALUES (?, ?, ?)',
+        key,
+        size,
+        Date.now()
+      );
+      await this.scheduleNextAlarm();
+      return Response.json({ ok: true });
+    }
+
     if (url.pathname === '/media' && (request.method === 'GET' || request.method === 'HEAD')) {
+      if (this.disabled) return new Response('Not found', { status: 404 });
       const key = url.searchParams.get('key') || '';
       const rows = this.ctx.storage.sql
         .exec<{ mime: string; data: ArrayBuffer; size: number }>(
@@ -661,12 +977,17 @@ export class StreamRoom extends DurableObject<Env> {
       return;
     }
 
+    if (this.disabled || !this.meta) {
+      try { ws.close(4004, 'Room deleted'); } catch {}
+      return;
+    }
+
     const att = ws.deserializeAttachment() as WsAttachment | null;
     if (!att || att.role === 'overlay') return;
 
     const canEditStage =
       att.role === 'admin' ||
-      (att.role === 'mod' && this.settings.allowModsLive && att.modLevel !== 'modbeginner');
+      (att.role === 'mod' && att.modLevel !== 'modbeginner' && (await this.modsLiveAllowed()));
 
     switch (msg.type) {
       case 'stage:spawn': {
@@ -761,7 +1082,17 @@ export class StreamRoom extends DurableObject<Env> {
         if (att.role !== 'admin') return;
         const patch = (msg.settings ?? {}) as Partial<RoomSettings>;
         if (typeof patch.allowModsLive === 'boolean') {
-          this.settings.allowModsLive = patch.allowModsLive;
+          if (patch.allowModsLive && !(await this.getGateLimits()).allowModsLive) {
+            try {
+              ws.send(JSON.stringify({
+                type: 'notice',
+                message: 'Que los mods muevan cosas en directo es una función Pro. Mejora tu plan para activarla.',
+              }));
+            } catch {}
+            this.settings.allowModsLive = false;
+          } else {
+            this.settings.allowModsLive = patch.allowModsLive;
+          }
         }
         if (typeof patch.mutedAll === 'boolean') {
           this.settings.mutedAll = patch.mutedAll;

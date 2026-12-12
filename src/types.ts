@@ -14,7 +14,11 @@ export interface Env {
   CHECKOUT_URL_YEARLY?: string;
   BILLING_WEBHOOK_SECRET?: string;
   VIP_EMAILS?: string;
+  FOUNDER_EMAILS?: string;
 }
+
+/** Internal header the Worker sets with the signed-session user id before calling a room. Never trusted from clients. */
+export const SESSION_UID_HEADER = 'X-Session-Uid';
 
 export interface UserProfile {
   id: string;
@@ -49,7 +53,12 @@ export interface RoomTokens {
   modToken: string;
   modCode: string;
   overlayToken: string;
+  /** Rotatable admin link for OBS browser docks (they don't share the Google session). */
+  dockToken?: string;
 }
+
+/** How a client got in: owner session, OBS dock link, legacy room without owner, or a mod/overlay token. */
+export type AuthVia = 'owner' | 'dock' | 'legacy' | 'token';
 
 export interface RoomSettings {
   allowModsLive: boolean;
@@ -118,4 +127,5 @@ export interface WsAttachment {
   name: string;
   email?: string;
   modLevel?: ModLevel;
+  via?: AuthVia;
 }

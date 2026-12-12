@@ -17,33 +17,24 @@ export interface PlanLimits {
   allowDiscordIntegration: boolean;
 }
 
-/**
- * Founder accounts (full unlimited access + "Fundador" role).
- */
-export const FOUNDER_EMAILS: readonly string[] = [
-  'earboledagiraldo@gmail.com',
-];
+function parseEmailCsv(csv?: string): string[] {
+  return (csv ?? '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
+}
 
 /**
- * Manually designated VIP / Premium accounts (complimentary Pro access).
- * Add any friend or partner email here in lowercase.
+ * Designated accounts come ONLY from Cloudflare secrets, never from source code (the repo is public):
+ *   - FOUNDER_EMAILS: comma-separated, full unlimited access + "Fundador" role
+ *   - VIP_EMAILS:     comma-separated, complimentary Pro access
+ * Set them with `npx wrangler secret put FOUNDER_EMAILS` / `npx wrangler secret put VIP_EMAILS`.
  */
-export const VIP_PRO_EMAILS: readonly string[] = [
-  'bday5286@gmail.com',
-];
-
-export function resolveDesignatedPlan(email: string, extraVipCsv?: string): PlanId | null {
+export function resolveDesignatedPlan(email: string, founderCsv?: string, vipCsv?: string): PlanId | null {
   const normalized = email.trim().toLowerCase();
   if (!normalized) return null;
-  if (FOUNDER_EMAILS.includes(normalized)) return 'founder';
-  if (VIP_PRO_EMAILS.includes(normalized)) return 'pro';
-  if (extraVipCsv) {
-    const dynamicList = extraVipCsv
-      .split(',')
-      .map((e) => e.trim().toLowerCase())
-      .filter(Boolean);
-    if (dynamicList.includes(normalized)) return 'pro';
-  }
+  if (parseEmailCsv(founderCsv).includes(normalized)) return 'founder';
+  if (parseEmailCsv(vipCsv).includes(normalized)) return 'pro';
   return null;
 }
 

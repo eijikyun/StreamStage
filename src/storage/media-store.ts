@@ -1,4 +1,4 @@
-import type { Env } from '../types';
+import { SESSION_UID_HEADER, type Env } from '../types';
 import type { StreamRoom } from '../room';
 
 export interface SaveMediaInput {
@@ -8,6 +8,8 @@ export interface SaveMediaInput {
   data: ArrayBuffer;
   sender: string;
   token: string;
+  /** Signed-session user id of the uploader (owner admins authenticate with it). */
+  uid?: string | null;
 }
 
 /**
@@ -19,7 +21,21 @@ export async function saveMediaObject(
   stub: DurableObjectStub<StreamRoom>,
   input: SaveMediaInput
 ): Promise<{ ok: boolean; error?: string }> {
+  const uidHeaders: Record<string, string> = input.uid ? { [SESSION_UID_HEADER]: input.uid } : {};
+
   if (env.MEDIA_BUCKET) {
+    // The room reserves plan quota (evicting oldest files) and records the object first
+    const regRes = await stub.fetch('https://room/media-register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...uidHeaders },
+      body: JSON.stringify({ key: input.key, size: input.data.byteLength, token: input.token }),
+    });
+    if (!regRes.ok) {
+      return {
+        ok: false,
+        error: regRes.status === 413 ? 'La sala no tiene espacio para este archivo en tu plan.' : 'Error al guardar el archivo',
+      };
+    }
     await env.MEDIA_BUCKET.put(input.key, input.data, {
       httpMetadata: {
         contentType: input.mimeType,
@@ -37,10 +53,14 @@ export async function saveMediaObject(
   const putUrl = `https://room/media?key=${encodeURIComponent(input.key)}&mime=${encodeURIComponent(input.mimeType)}&token=${encodeURIComponent(input.token)}`;
   const putRes = await stub.fetch(putUrl, {
     method: 'PUT',
+    headers: uidHeaders,
     body: input.data,
   });
   if (!putRes.ok) {
-    return { ok: false, error: 'Error al guardar el archivo' };
+    return {
+      ok: false,
+      error: putRes.status === 413 ? 'La sala no tiene espacio para este archivo en tu plan.' : 'Error al guardar el archivo',
+    };
   }
   return { ok: true };
 }

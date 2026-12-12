@@ -13,12 +13,19 @@ import {
   verifyFileMagicBytes,
 } from '../security/validation';
 import { saveMediaObject, serveMediaObject } from '../storage/media-store';
-import type { Env, RoomMeta, TrayItem } from '../types';
+import { SESSION_UID_HEADER, type Env, type RoomMeta, type TrayItem } from '../types';
 import { getRegistryStub } from './auth';
 
 function getRoomStub(env: Env, roomId: string) {
   const id = env.STREAM_ROOM.idFromName(roomId);
   return env.STREAM_ROOM.get(id);
+}
+
+/** Headers for internal room calls: JSON + the caller's verified session user id (if any). */
+function roomHeaders(uid: string | null): Record<string, string> {
+  return uid
+    ? { 'Content-Type': 'application/json', [SESSION_UID_HEADER]: uid }
+    : { 'Content-Type': 'application/json' };
 }
 
 /**
@@ -75,6 +82,8 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
         }),
       });
       if (!regRes.ok) {
+        // Over the plan's room limit: destroy the room we just created so it can't be used
+        await stub.fetch('https://room/destroy', { method: 'POST', headers: roomHeaders(uid) });
         return new Response(regRes.body, {
           status: regRes.status,
           headers: { 'Content-Type': 'application/json', ...securityHeaders() },
@@ -90,11 +99,14 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
   if (delRoomMatch && request.method === 'DELETE') {
     const uid = await getSessionUserId(request, env);
     if (!uid) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    const roomId = delRoomMatch[1];
     const reg = getRegistryStub(env);
     await reg.fetch(
-      `https://registry/rooms/${encodeURIComponent(delRoomMatch[1])}?userId=${encodeURIComponent(uid)}`,
+      `https://registry/rooms/${encodeURIComponent(roomId)}?userId=${encodeURIComponent(uid)}`,
       { method: 'DELETE' }
     );
+    // Really destroy the room (tokens, state, media). The room itself checks uid === owner.
+    await getRoomStub(env, roomId).fetch('https://room/destroy', { method: 'POST', headers: roomHeaders(uid) });
     return Response.json({ ok: true }, { headers: securityHeaders() });
   }
 
@@ -103,10 +115,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
   if (authMatch && request.method === 'GET') {
     const roomId = authMatch[1];
     const token = url.searchParams.get('token');
+    const uid = await getSessionUserId(request, env);
     const stub = getRoomStub(env, roomId);
     const res = await stub.fetch('https://room/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders(uid),
       body: JSON.stringify({ token }),
     });
     return new Response(res.body, {
@@ -119,10 +132,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
   const regenMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/tokens\/regenerate$/i);
   if (regenMatch && request.method === 'POST') {
     const roomId = regenMatch[1];
+    const uid = await getSessionUserId(request, env);
     const stub = getRoomStub(env, roomId);
     const res = await stub.fetch('https://room/regenerate-token', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders(uid),
       body: await request.text(),
     });
     return new Response(res.body, {
@@ -204,10 +218,11 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       return Response.json({ error: 'No file provided' }, { status: 400 });
     }
 
+    const uid = await getSessionUserId(request, env);
     const stub = getRoomStub(env, roomId);
     const verifyRes = await stub.fetch('https://room/verify', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders(uid),
       body: JSON.stringify({ token }),
     });
     if (!verifyRes.ok) {
@@ -229,7 +244,6 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
     // Resolve caller's verified Google email for mod role permission checks
     let callerEmail: string | undefined;
-    const uid = await getSessionUserId(request, env);
     if (uid) {
       const reg = getRegistryStub(env);
       const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
@@ -290,6 +304,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       data: fileBuf,
       sender,
       token,
+      uid,
     });
     if (!saved.ok) {
       return Response.json({ error: saved.error || 'Error al guardar archivo' }, { status: 500 });
@@ -309,7 +324,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
 
     const trayRes = await stub.fetch('https://room/tray', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders(uid),
       body: JSON.stringify({ token, email: callerEmail, item: trayItem, autoSpawn }),
     });
 
@@ -363,7 +378,7 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     const stub = getRoomStub(env, roomId);
     const trayRes = await stub.fetch('https://room/tray', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: roomHeaders(uid),
       body: JSON.stringify({
         token: body.token,
         email: callerEmail,

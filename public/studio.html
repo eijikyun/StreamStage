@@ -245,8 +245,16 @@
           </div>
         </div>
 
-        <div style="font-size: 12px; color: var(--muted); line-height: 1.5; background: var(--bg); padding: 10px 12px; border-radius: 8px; border: 1px solid var(--border)">
-          Puedes incrustar este panel dentro de OBS en <b>Paneles → Paneles de navegador personalizados</b> usando la URL actual de esta pestaña.
+        <div id="dockSection" hidden>
+          <label class="field-label">Panel de OBS (control total, no lo muestres en directo)</label>
+          <div class="copy-row">
+            <input id="dockUrlInput" class="input" readonly />
+            <button id="copyDockBtn" class="btn btn-primary" type="button">Copiar</button>
+            <button id="regenDockBtn" class="btn btn-danger-soft" type="button" title="Invalida el enlace anterior y desconecta a quien lo use">Rotar</button>
+          </div>
+          <div style="font-size: 12px; color: var(--muted); line-height: 1.5; margin-top: 6px">
+            Pégalo en OBS en <b>Paneles → Paneles de navegador personalizados</b>. En tu navegador normal no hace falta: entras con tu cuenta de Google.
+          </div>
         </div>
       </div>
     </div>
@@ -280,9 +288,17 @@
 
       const params = new URLSearchParams(location.search);
       const roomId = params.get('room');
-      const token = params.get('token');
+      // OBS dock link: /studio?room=X#dock=TOKEN (the fragment never reaches servers or logs).
+      // The owner needs no token in the URL: their Google session is enough.
+      const hashParams = new URLSearchParams(location.hash.slice(1));
+      let token = hashParams.get('dock') || '';
+      if (params.has('token')) {
+        // Old links carried the admin token in the URL: drop it from the address bar and history
+        history.replaceState(null, '', `/studio?room=${encodeURIComponent(roomId || '')}${location.hash}`);
+      }
+      let canManage = false;
 
-      if (!roomId || !token) {
+      if (!roomId) {
         location.href = '/';
       }
 
@@ -350,21 +366,31 @@
         copyModCodeBtn: document.getElementById('copyModCodeBtn'),
         regenObsBtn: document.getElementById('regenObsBtn'),
         regenModBtn: document.getElementById('regenModBtn'),
+        dockSection: document.getElementById('dockSection'),
+        dockUrlInput: document.getElementById('dockUrlInput'),
+        copyDockBtn: document.getElementById('copyDockBtn'),
+        regenDockBtn: document.getElementById('regenDockBtn'),
       };
 
       async function initAuth() {
         const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(token)}`);
-        if (!res.ok) {
-          location.href = '/';
-          return false;
-        }
-        const data = await res.json();
-        if (data.role !== 'admin') {
-          location.href = '/';
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.role !== 'admin') {
+          if (data.ownerOnly && !token) {
+            // Owned room and no session (or another account): sign in as the owner
+            location.href = `/api/auth/google?returnTo=${encodeURIComponent(`/studio?room=${roomId}`)}`;
+          } else {
+            location.href = '/?notice=studio_denied';
+          }
           return false;
         }
         tokens = data.tokens;
+        canManage = Boolean(data.canManage);
+        if (tokens.adminToken) token = tokens.adminToken;
         els.roomTitle.textContent = data.title || 'Sala Principal';
+        // Only the owner's session may rotate links or see the OBS dock link
+        for (const el of [els.regenObsBtn, els.regenModBtn]) el.style.display = canManage ? '' : 'none';
+        els.dockSection.hidden = !canManage;
         updateShareInputs();
         return true;
       }
@@ -375,6 +401,9 @@
         els.obsUrlInput.value = `${base}/overlay?room=${encodeURIComponent(roomId)}&token=${encodeURIComponent(tokens.overlayToken)}`;
         els.modUrlInput.value = `${base}/mod?room=${encodeURIComponent(roomId)}`;
         els.modCodeInput.value = tokens.modCode || '---';
+        els.dockUrlInput.value = tokens.dockToken
+          ? `${base}/studio?room=${encodeURIComponent(roomId)}#dock=${encodeURIComponent(tokens.dockToken)}`
+          : '';
       }
 
       const stage = new InteractiveStage({
@@ -558,6 +587,12 @@
           token,
           name: 'streamer',
           onStatus: (st) => {
+            if (st === 'revoked' || st === 'deleted') {
+              els.obsStatus.className = 'status-inline warn';
+              els.obsStatusText.textContent = st === 'deleted' ? 'Sala eliminada' : 'Enlace rotado';
+              showToast(st === 'deleted' ? 'Esta sala fue eliminada.' : 'Este enlace del panel ya no es válido. Pide el nuevo al dueño de la sala.');
+              return;
+            }
             if (st !== 'connected') {
               els.obsStatus.className = 'status-inline warn';
               els.obsStatusText.textContent = 'Reconectando...';
@@ -578,6 +613,9 @@
                 renderAlerts();
                 renderAllowedMods();
                 updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
+                break;
+              case 'notice':
+                showToast(msg.message);
                 break;
               case 'queue:added':
                 queue.set(msg.item.id, msg.item);
@@ -782,6 +820,8 @@
 
       els.regenObsBtn.onclick = () => regenerate('overlayToken');
       els.regenModBtn.onclick = () => regenerate('modToken');
+      els.regenDockBtn.onclick = () => regenerate('dockToken');
+      els.copyDockBtn.onclick = () => copyText(els.dockUrlInput.value, 'Enlace del panel de OBS copiado');
 
       // --- Sidebar Tabs (Bandeja / Cola / Alertas) ---
       function switchSidebarTab(tab) {

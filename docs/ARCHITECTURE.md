@@ -33,6 +33,7 @@ StreamTray/
 │   └── overlay.html             # Lienzo transparente 1920x1080 para OBS
 └── docs/
     ├── ARCHITECTURE.md          # Este documento
+    ├── FACTURACION.md           # Estado del cobro Pro y pendientes
     ├── COSTS_AND_MONETIZATION.md # Costos reales, márgenes y modelo Free/Trial/Pro
     └── DEPLOYMENT_AND_SECURITY.md # Guía de despliegue, R2 y seguridad
 ```
@@ -72,9 +73,20 @@ flowchart LR
 - `src/index.ts` solo delega `/api/auth/*` a `handleAuthRequest(request, env)`.
 - `/overlay` sigue usando su token secreto (OBS no comparte cookies del navegador).
 
-### D. Añadir Pagos (Fase 2 de Billing)
-- Se agrega `src/routes/billing.ts` (`/api/billing/checkout` y `/api/billing/webhook`).
-- El webhook actualiza `users.plan` en D1 (`free` | `trial` | `pro`) y el resto de módulos respeta automáticamente los nuevos límites.
+### D. Pagos (Billing)
+- `src/routes/billing.ts` (`/api/billing/checkout` y `/api/billing/webhook`).
+- El webhook actualiza `users.plan` en el `AccountRegistry` (`free` | `trial` | `pro`), y el resto de módulos respeta automáticamente los nuevos límites.
+- **Estado actual, pendientes y lista de comprobación antes de cobrar: [`FACTURACION.md`](./FACTURACION.md).**
+
+### F. Acceso a las salas y límites del plan
+- **Studio (admin):** en salas con dueño, solo entra la sesión de Google del dueño (`ownerUserId`). El `adminToken` solo no basta y ya no va en la URL. El Worker pasa el usuario de la sesión a la sala con la cabecera interna `X-Session-Uid`, que borra si llega del cliente.
+- **Panel de OBS:** OBS no comparte la sesión del navegador, así que hay un enlace aparte (`dockToken`, en `#dock=` para que no llegue a servidores ni logs). Se puede rotar, y rotarlo desconecta a quien lo use. Quien entra por ese enlace no puede rotar enlaces ni borrar la sala.
+- **Eliminar una sala** la destruye de verdad (`/destroy`: tokens, estado, archivos en SQLite y R2). Las salas «eliminadas» antes de este cambio se bloquean solas al comprobar que ya no están en el registro.
+- **Límites del plan aplicados en el servidor** (`src/room.ts`, según el plan del dueño, en caché 60 s): `allowModsLive`, `maxConcurrentMods`, `maxRoomStorageBytes` (FIFO, también con R2) y `mediaRetentionHours` (alarma que borra archivos caducados).
+
+### G. Cuentas fundador y VIP
+- Se configuran **solo** con secretos de Cloudflare, nunca en el código (el repo es público):
+  `npx wrangler secret put FOUNDER_EMAILS` y `npx wrangler secret put VIP_EMAILS` (correos separados por comas).
 
 ### E. Actualizar diseño visual
 - Todos los tokens de color, tipografía y espaciado viven en las variables `:root` de `public/styles.css`.

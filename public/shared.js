@@ -353,9 +353,9 @@ export class RoomSocket {
 
     ws.onclose = (ev) => {
       clearInterval(this.pingTimer);
-      if (ev.code === 4001 || ev.code === 4003) {
+      if (ev.code === 4001 || ev.code === 4003 || ev.code === 4004) {
         this.closed = true;
-        this.onStatus?.(ev.code === 4003 ? 'removed' : 'revoked');
+        this.onStatus?.(ev.code === 4003 ? 'removed' : ev.code === 4004 ? 'deleted' : 'revoked');
         return;
       }
       this.onStatus?.('disconnected');

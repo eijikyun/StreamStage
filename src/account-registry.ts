@@ -53,7 +53,7 @@ export class AccountRegistry extends DurableObject<Env> {
   }
 
   private normalizeUser(row: UserRow): UserProfile {
-    const designated = resolveDesignatedPlan(row.email, this.env.VIP_EMAILS);
+    const designated = resolveDesignatedPlan(row.email, this.env.FOUNDER_EMAILS, this.env.VIP_EMAILS);
     let plan: PlanId = designated ?? ((row.plan as PlanId) || 'free');
     if (!designated && plan === 'trial' && row.trial_ends_at && row.trial_ends_at <= Date.now()) {
       plan = 'free';
@@ -260,6 +260,15 @@ export class AccountRegistry extends DurableObject<Env> {
         Date.now()
       );
       return Response.json({ ok: true });
+    }
+
+    // Is this room still registered under its owner? (rooms use it to lock themselves after a delete)
+    const existsMatch = url.pathname.match(/^\/rooms\/([a-z0-9-]+)\/exists$/i);
+    if (existsMatch && request.method === 'GET') {
+      const rows = this.ctx.storage.sql
+        .exec<{ id: string }>('SELECT id FROM rooms WHERE id = ?', existsMatch[1])
+        .toArray();
+      return Response.json({ exists: rows.length > 0 });
     }
 
     // Delete room owned by user

@@ -5,7 +5,7 @@ import { getRegistryStub, handleAuthRequest } from './routes/auth';
 import { handleBillingRequest } from './routes/billing';
 import { getSessionUserId } from './security/session';
 import { securityHeaders } from './security/validation';
-import type { Env } from './types';
+import { SESSION_UID_HEADER, type Env } from './types';
 
 export { StreamRoom, AccountRegistry };
 
@@ -20,11 +20,18 @@ export default {
     const wsMatch = pathname.match(/^\/ws\/([a-z0-9-]{4,32})$/i);
     if (wsMatch) {
       const roomId = wsMatch[1];
+      // The session cookie now grants admin to the room owner: refuse sockets opened from other sites
+      const origin = request.headers.get('Origin');
+      if (origin && origin !== url.origin) {
+        return new Response('Forbidden origin', { status: 403 });
+      }
       const headers = new Headers(request.headers);
       headers.delete('X-Verified-Email');
+      headers.delete(SESSION_UID_HEADER);
 
       const uid = await getSessionUserId(request, env);
       if (uid) {
+        headers.set(SESSION_UID_HEADER, uid);
         const reg = getRegistryStub(env);
         const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
         if (uRes.ok) {

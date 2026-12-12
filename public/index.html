@@ -907,7 +907,10 @@
           });
           const meta = await res.json();
           if (!res.ok) throw new Error(meta.error || 'Error al crear sala');
-          location.href = `/studio?room=${encodeURIComponent(meta.roomId)}&token=${encodeURIComponent(meta.tokens.adminToken)}`;
+          // Owned rooms authenticate with the session; ownerless (no Google configured) rooms keep the token, in the fragment
+          location.href = meta.ownerUserId
+            ? `/studio?room=${encodeURIComponent(meta.roomId)}`
+            : `/studio?room=${encodeURIComponent(meta.roomId)}#dock=${encodeURIComponent(meta.tokens.adminToken)}`;
         } catch (err) {
           showToast(err.message);
           quickDemoBtn.disabled = false;

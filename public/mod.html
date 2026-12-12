@@ -475,6 +475,13 @@
           name: getSender(),
           email: currentUser?.email || '',
           onStatus: (st) => {
+            if (st === 'deleted') {
+              sessionStorage.removeItem(`ss_mod_token_${roomId}`);
+              closeModRtc();
+              els.modWorkspace.style.display = 'none';
+              showToast('El streamer eliminó esta sala.', 5000);
+              return;
+            }
             if (st === 'removed') {
               sessionStorage.removeItem(`ss_mod_token_${roomId}`);
               closeModRtc();

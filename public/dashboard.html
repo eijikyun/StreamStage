@@ -216,13 +216,14 @@
 
           const openBtn = document.createElement('a');
           openBtn.className = 'btn btn-primary btn-sm';
-          openBtn.href = `/studio?room=${encodeURIComponent(r.id)}&token=${encodeURIComponent(r.adminToken)}`;
+          openBtn.href = `/studio?room=${encodeURIComponent(r.id)}`;
           openBtn.textContent = 'Abrir Studio';
 
           const delBtn = document.createElement('button');
           delBtn.className = 'btn btn-ghost btn-sm';
           delBtn.textContent = 'Eliminar';
           delBtn.onclick = async () => {
+            if (!confirm(`¿Eliminar la sala "${r.title}"? Se borran sus archivos y sus enlaces dejan de funcionar. No se puede deshacer.`)) return;
             await fetch(`/api/rooms/${encodeURIComponent(r.id)}`, { method: 'DELETE' });
             showToast('Sala eliminada');
             loadDashboard();
@@ -245,7 +246,7 @@
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'No se pudo crear la sala');
-          location.href = `/studio?room=${encodeURIComponent(data.roomId)}&token=${encodeURIComponent(data.tokens.adminToken)}`;
+          location.href = `/studio?room=${encodeURIComponent(data.roomId)}`;
         } catch (err) {
           showToast(err.message, 3500);
           els.createBtn.disabled = false;
