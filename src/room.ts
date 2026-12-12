@@ -50,7 +50,8 @@ function clamp(val: number, min: number, max: number): number {
 }
 
 /** Hard ceiling when media lives in the Durable Object's SQLite (no R2). */
-const SQLITE_MAX_ROOM_BYTES = 40 * 1024 * 1024;
+const SQLITE_MAX_ROOM_BYTES = 200 * 1024 * 1024;
+const MEDIA_CHUNK_BYTES = 1024 * 1024;
 const LIMITS_CACHE_MS = 60 * 1000;
 /** Rooms younger than this skip the "still registered?" check (registry insert happens right after /init). */
 const REGISTRY_GRACE_MS = 60 * 1000;
@@ -78,6 +79,8 @@ export class StreamRoom extends DurableObject<Env> {
   private approvalQueue: Map<string, TrayItem> = new Map();
   /** Who sent each queued item (id -> mod email), so only they see it as pending. Never broadcast. */
   private queueOwners: Map<string, string> = new Map();
+  /** Who sent each tray item (id -> mod email), so a mod can delete their own. Never broadcast. */
+  private trayOwners: Map<string, string> = new Map();
   private alerts: Map<string, ScheduledAlert> = new Map();
   private allowedMods: Map<string, ModLevel> = new Map();
   private modIndexChecked = false;
@@ -128,6 +131,13 @@ export class StreamRoom extends DurableObject<Env> {
         data BLOB NOT NULL,
         size INTEGER NOT NULL,
         created_at INTEGER NOT NULL
+      );
+      -- Files over one SQLite value (2 MB max) are stored in 1 MB pieces; media_blobs.data is then empty
+      CREATE TABLE IF NOT EXISTS media_chunks (
+        key TEXT NOT NULL,
+        idx INTEGER NOT NULL,
+        data BLOB NOT NULL,
+        PRIMARY KEY (key, idx)
       );
       CREATE TABLE IF NOT EXISTS media_r2 (
         key TEXT PRIMARY KEY,
@@ -186,7 +196,7 @@ export class StreamRoom extends DurableObject<Env> {
       await this.backfillModIndex();
       return;
     }
-    const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ, queueOwnersArr] = await Promise.all([
+    const [meta, settings, stageArr, trayArr, queueArr, alertsArr, allowedModsRaw, topZ, queueOwnersArr, trayOwnersArr] = await Promise.all([
       this.ctx.storage.get<RoomMeta>('meta'),
       this.ctx.storage.get<RoomSettings>('settings'),
       this.ctx.storage.get<StageItem[]>('stage'),
@@ -196,6 +206,7 @@ export class StreamRoom extends DurableObject<Env> {
       this.ctx.storage.get<Array<string | ModEntry>>('allowedMods'),
       this.ctx.storage.get<number>('topZ'),
       this.ctx.storage.get<Array<[string, string]>>('queueOwners'),
+      this.ctx.storage.get<Array<[string, string]>>('trayOwners'),
     ]);
     this.meta = meta ?? null;
     this.settings = settings ? { ...DEFAULT_SETTINGS, ...settings } : { ...DEFAULT_SETTINGS };
@@ -203,6 +214,7 @@ export class StreamRoom extends DurableObject<Env> {
     this.tray = new Map((trayArr ?? []).map((item) => [item.id, item]));
     this.approvalQueue = new Map((queueArr ?? []).map((item) => [item.id, item]));
     this.queueOwners = new Map((queueOwnersArr ?? []).filter(([id]) => this.approvalQueue.has(id)));
+    this.trayOwners = new Map((trayOwnersArr ?? []).filter(([id]) => this.tray.has(id)));
     this.alerts = new Map((alertsArr ?? []).map((a) => [a.id, a]));
     this.allowedMods = new Map();
     for (const entry of allowedModsRaw ?? []) {
@@ -325,6 +337,13 @@ export class StreamRoom extends DurableObject<Env> {
     }
   }
 
+  /** Tray items this mod sent (ids only), so their page can offer to delete them. */
+  private trayIdsFor(email: string | undefined): string[] {
+    if (!email) return [];
+    const norm = email.toLowerCase();
+    return Array.from(this.trayOwners.entries()).filter(([id, e]) => e === norm && this.tray.has(id)).map(([id]) => id);
+  }
+
   /** Items this mod sent that still wait for the streamer's approval. */
   private pendingFor(email: string | undefined): TrayItem[] {
     if (!email) return [];
@@ -339,6 +358,7 @@ export class StreamRoom extends DurableObject<Env> {
       tray: Array.from(this.tray.values()),
       approvalQueue: Array.from(this.approvalQueue.values()),
       queueOwners: Array.from(this.queueOwners.entries()),
+      trayOwners: Array.from(this.trayOwners.entries()).filter(([id]) => this.tray.has(id)),
       alerts: Array.from(this.alerts.values()),
       allowedMods: this.getAllowedModsList(),
       topZ: this.topZ,
@@ -467,6 +487,7 @@ export class StreamRoom extends DurableObject<Env> {
         r.src === 'r2' ? 'DELETE FROM media_r2 WHERE key = ?' : 'DELETE FROM media_blobs WHERE key = ?',
         r.key
       );
+      if (r.src !== 'r2') this.ctx.storage.sql.exec('DELETE FROM media_chunks WHERE key = ?', r.key);
     }
     if (r2Keys.length && this.env.MEDIA_BUCKET) {
       for (let i = 0; i < r2Keys.length; i += 1000) {
@@ -502,6 +523,7 @@ export class StreamRoom extends DurableObject<Env> {
   /** Deletes every file of this room: SQLite blobs, the R2 index and all R2 objects under its prefix. */
   private async purgeAllMedia(): Promise<void> {
     this.ctx.storage.sql.exec('DELETE FROM media_blobs');
+    this.ctx.storage.sql.exec('DELETE FROM media_chunks');
     this.ctx.storage.sql.exec('DELETE FROM media_r2');
     if (this.env.MEDIA_BUCKET && this.meta) {
       const prefix = `rooms/${this.meta.roomId}/`;
@@ -665,6 +687,7 @@ export class StreamRoom extends DurableObject<Env> {
           tray: role === 'overlay' ? [] : Array.from(this.tray.values()),
           queue: role === 'admin' ? Array.from(this.approvalQueue.values()) : [],
           myPending: role === 'mod' ? this.pendingFor(attachment.email) : [],
+          myTrayIds: role === 'mod' ? this.trayIdsFor(attachment.email) : [],
           alerts: role === 'admin' ? Array.from(this.alerts.values()) : [],
           allowedMods: role === 'admin' ? this.getAllowedModsList() : [],
           previewActive: this.previewActive,
@@ -765,6 +788,7 @@ export class StreamRoom extends DurableObject<Env> {
       this.tray.clear();
       this.approvalQueue.clear();
       this.queueOwners.clear();
+      this.trayOwners.clear();
       this.alerts.clear();
       this.allowedMods.clear();
       return Response.json({ ok: true });
@@ -876,7 +900,9 @@ export class StreamRoom extends DurableObject<Env> {
         return Response.json({ error: 'Missing item' }, { status: 400 });
       }
       // Files are throttled when stored (/media, /media-register); texts are throttled here
-      if (body.item.kind === 'text' && !this.takeRate([[`text:${this.callerKey(uid, role)}`, MAX_TEXTS_PER_CALLER]])) {
+      // Texts and GIFs by link are throttled here (files are throttled when stored)
+      const isLinkItem = body.item.kind === 'text' || Boolean(body.item.url?.startsWith('https://'));
+      if (isLinkItem && !this.takeRate([[`text:${this.callerKey(uid, role)}`, MAX_TEXTS_PER_CALLER]])) {
         return Response.json({ error: 'Vas muy rápido. Espera un momento antes de enviar más textos.' }, { status: 429 });
       }
 
@@ -923,6 +949,7 @@ export class StreamRoom extends DurableObject<Env> {
       }
 
       this.tray.set(body.item.id, body.item);
+      if (role === 'mod' && body.email) this.trayOwners.set(body.item.id, body.email.trim().toLowerCase());
 
       let spawned: StageItem | null = null;
       if (body.autoSpawn && (role === 'admin' || (await this.modsLiveAllowed()))) {
@@ -966,14 +993,24 @@ export class StreamRoom extends DurableObject<Env> {
         return new Response('Room storage quota exceeded', { status: 413 });
       }
 
+      // One SQLite value holds at most 2 MB: store the file in 1 MB pieces
+      this.ctx.storage.sql.exec('DELETE FROM media_chunks WHERE key = ?', key);
       this.ctx.storage.sql.exec(
         'INSERT OR REPLACE INTO media_blobs (key, mime, data, size, created_at) VALUES (?, ?, ?, ?, ?)',
         key,
         mime,
-        buf,
+        new Uint8Array(0),
         buf.byteLength,
         now
       );
+      for (let i = 0, idx = 0; i < buf.byteLength; i += MEDIA_CHUNK_BYTES, idx++) {
+        this.ctx.storage.sql.exec(
+          'INSERT INTO media_chunks (key, idx, data) VALUES (?, ?, ?)',
+          key,
+          idx,
+          buf.subarray(i, Math.min(i + MEDIA_CHUNK_BYTES, buf.byteLength))
+        );
+      }
       await this.scheduleNextAlarm();
 
       return Response.json({ ok: true, size: buf.byteLength });
@@ -1020,7 +1057,21 @@ export class StreamRoom extends DurableObject<Env> {
         return new Response('Not found', { status: 404 });
       }
       const row = rows[0];
-      const bytes = new Uint8Array(row.data);
+      let bytes = new Uint8Array(row.data);
+      if (bytes.byteLength === 0 && row.size > 0) {
+        // Stored in pieces: put them back together
+        bytes = new Uint8Array(row.size);
+        let offset = 0;
+        for (const c of this.ctx.storage.sql.exec<{ data: ArrayBuffer }>(
+          'SELECT data FROM media_chunks WHERE key = ? ORDER BY idx',
+          key
+        )) {
+          const part = new Uint8Array(c.data);
+          bytes.set(part, offset);
+          offset += part.byteLength;
+        }
+        if (offset !== row.size) return new Response('Not found', { status: 404 });
+      }
       const headers = new Headers({
         'Content-Type': row.mime,
         'Accept-Ranges': 'bytes',
@@ -1191,19 +1242,35 @@ export class StreamRoom extends DurableObject<Env> {
       }
 
       case 'tray:remove': {
-        if (att.role !== 'admin') return;
         const id = String(msg.id ?? '');
         const item = this.tray.get(id);
         if (!item) return;
+        // Streamer: anything. Mod experto: anything. Other mods: only what they sent.
+        const isOwnItem = Boolean(att.email && this.trayOwners.get(id) === att.email.toLowerCase());
+        if (att.role !== 'admin' && !(att.role === 'mod' && (att.modLevel === 'modexpert' || isOwnItem))) return;
         this.tray.delete(id);
+        this.trayOwners.delete(id);
         await this.persistState();
         this.broadcast({ type: 'tray:removed', id }, ['admin', 'mod']);
+        break;
+      }
+
+      // A mod takes back something they sent that is still waiting for approval
+      case 'queue:withdraw': {
+        if (att.role !== 'mod' || !att.email) return;
+        const id = String(msg.id ?? '');
+        if (!this.approvalQueue.has(id) || this.queueOwners.get(id) !== att.email.toLowerCase()) return;
+        this.approvalQueue.delete(id);
+        this.resolveQueued(id, false);
+        await this.persistState();
+        this.broadcast({ type: 'queue:removed', id }, ['admin']);
         break;
       }
 
       case 'room:clear_tray': {
         if (att.role !== 'admin') return;
         this.tray.clear();
+        this.trayOwners.clear();
         await this.persistState();
         this.broadcast({ type: 'tray:cleared' }, ['admin', 'mod']);
         break;
@@ -1307,8 +1374,10 @@ export class StreamRoom extends DurableObject<Env> {
         const item = this.approvalQueue.get(id);
         if (!item) return;
         this.approvalQueue.delete(id);
+        const sentBy = this.queueOwners.get(id);
         this.resolveQueued(id, true);
         this.tray.set(item.id, item);
+        if (sentBy) this.trayOwners.set(item.id, sentBy);
 
         let spawned: StageItem | null = null;
         if (msg.spawn !== false) {

@@ -76,10 +76,10 @@ export function copyText(text, label = 'Enlace copiado') {
 }
 
 /**
- * Client-side video compressor for large videos (>3.5 MB) using Canvas + MediaRecorder.
+ * Client-side video compressor for large videos (>19 MB, the Pro limit is 20 MB) using Canvas + MediaRecorder.
  * Scales down to max 960px wide and encodes WebM at ~1.4 Mbps with audio preserved.
  */
-async function compressVideoIfNeeded(file, targetBytes = 3.5 * 1024 * 1024) {
+async function compressVideoIfNeeded(file, targetBytes = 19 * 1024 * 1024) {
   if (!file.type.startsWith('video/') || file.size <= targetBytes) return file;
   if (typeof MediaRecorder === 'undefined') return file;
 
@@ -254,7 +254,53 @@ export async function uploadMedia({ roomId, token, file, sender, autoSpawn = fal
   return data;
 }
 
+// --- GIFs by link (like Discord): Tenor, Giphy and Imgur links are sent as GIFs, nothing is uploaded ---
+const GIF_LINK_RE = /^https:\/\/((www\.)?(tenor|giphy|imgur)\.com|media\d?\.tenor\.com|c\.tenor\.com|media\d?\.giphy\.com|i\.giphy\.com|i\.imgur\.com)\/\S+$/i;
+
+export function looksLikeGifLink(text) {
+  return GIF_LINK_RE.test(String(text || '').trim());
+}
+
+function measureImage(url, timeoutMs = 6000) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const done = (ratio) => {
+      clearTimeout(timer);
+      resolve(ratio);
+    };
+    const timer = setTimeout(() => done(1), timeoutMs);
+    img.onload = () => done(img.naturalWidth / Math.max(1, img.naturalHeight));
+    img.onerror = () => done(null);
+    img.referrerPolicy = 'no-referrer';
+    img.src = url;
+  });
+}
+
+export async function sendGifLink({ roomId, token, url, sender, autoSpawn = false }) {
+  const resolveRes = await fetch('/api/gif-resolve', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+  });
+  const resolved = await resolveRes.json().catch(() => ({}));
+  if (!resolveRes.ok) throw new Error(resolved.error || 'No se pudo leer ese enlace');
+  const aspectRatio = await measureImage(resolved.url);
+  if (aspectRatio === null) throw new Error('No se pudo cargar ese GIF');
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/gif`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, url: resolved.url, sender, autoSpawn, aspectRatio }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error al enviar el GIF (${res.status})`);
+  return data;
+}
+
 export async function sendTextMeme({ roomId, token, text, sender, textColor, bgColor, autoSpawn = false }) {
+  // A pasted Tenor/Giphy/Imgur link becomes a GIF instead of text
+  if (looksLikeGifLink(text)) {
+    return sendGifLink({ roomId, token, url: text.trim(), sender, autoSpawn });
+  }
   const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/text`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

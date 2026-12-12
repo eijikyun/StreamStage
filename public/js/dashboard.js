@@ -50,13 +50,28 @@ async function loadDashboard() {
   const hasFullAccess = user.plan === 'pro' || user.plan === 'founder';
   els.trialBanner.style.display = !hasFullAccess ? 'flex' : 'none';
   els.startTrialBtn.style.display = user.plan === 'free' && !user.trialUsed ? 'inline-flex' : 'none';
-  els.quotaText.textContent = `${rooms.length} / ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}`;
+  const noPlan = user.plan === 'none';
+  els.quotaText.textContent = noPlan
+    ? 'Sin plan'
+    : `${rooms.length} / ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}`;
+  // New accounts (free plan closed for now) can moderate other rooms but can't create their own
+  els.createForm.style.display = noPlan ? 'none' : '';
 
   if (new URLSearchParams(location.search).get('notice') === 'billing_soon') {
-    showToast('Los pagos directos se habilitarán muy pronto. Puedes activar tu prueba Pro de 7 días.', 4000);
+    showToast(
+      noPlan || user.trialUsed
+        ? 'Los pagos directos se habilitarán muy pronto.'
+        : 'Los pagos directos se habilitarán muy pronto. Puedes activar tu prueba Pro de 7 días.',
+      4000
+    );
   }
 
-  renderRooms(rooms);
+  if (noPlan && !rooms.length) {
+    els.roomsList.innerHTML =
+      '<div class="empty-state">Tu cuenta ya puede moderar las salas donde te agreguen. Por ahora no se abren cuentas nuevas para crear salas; los planes de pago llegarán muy pronto.</div>';
+  } else {
+    renderRooms(rooms);
+  }
   renderModRooms(data.modRooms || []);
 }
 

@@ -1,4 +1,16 @@
-export type PlanId = 'free' | 'trial' | 'pro' | 'founder';
+export type PlanId = 'none' | 'free' | 'trial' | 'pro' | 'founder';
+
+/**
+ * New sign-ups get the free plan only while this is true. For now it is closed:
+ * existing accounts keep their plan; new accounts can sign in (and be mods in other
+ * people's rooms) but have no plan, so they can't create rooms until paid plans open.
+ */
+export const FREE_PLAN_OPEN = false;
+
+/** Plan given to an account created now. */
+export function signupPlan(): PlanId {
+  return FREE_PLAN_OPEN ? 'free' : 'none';
+}
 
 export interface PlanLimits {
   id: PlanId;
@@ -44,6 +56,22 @@ export function resolveDesignatedPlan(email: string, founderCsv?: string, vipCsv
  * so infrastructure costs stay near $0 and Pro delivers clear, immediate value.
  */
 export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
+  none: {
+    id: 'none',
+    label: 'Sin plan',
+    priceMonthlyUsd: 0,
+    priceYearlyUsd: 0,
+    maxRooms: 0, // Can sign in and moderate other rooms, but can't own rooms
+    maxConcurrentMods: 0,
+    maxFileBytes: 0,
+    maxRoomStorageBytes: 0,
+    mediaRetentionHours: 6,
+    allowModsLive: false,
+    allowPermanentLibrary: false,
+    allowVideoUploads: false,
+    allowAudioUploads: false,
+    allowDiscordIntegration: false,
+  },
   free: {
     id: 'free',
     label: 'Gratis',
@@ -83,7 +111,7 @@ export const PLAN_LIMITS: Record<PlanId, PlanLimits> = {
     priceYearlyUsd: 59,
     maxRooms: 5,
     maxConcurrentMods: 15,
-    maxFileBytes: 20 * 1024 * 1024, // 20 MB with R2 (4 MB in SQLite base mode)
+    maxFileBytes: 20 * 1024 * 1024, // 20 MB (R2, or 1 MB pieces in the room SQLite)
     maxRoomStorageBytes: 1024 * 1024 * 1024, // 1 GB per room
     mediaRetentionHours: 0, // Permanent library supported
     allowModsLive: true,

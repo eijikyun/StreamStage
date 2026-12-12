@@ -13,6 +13,7 @@ import {
   verifyFileMagicBytes,
 } from '../security/validation';
 import { saveMediaObject, serveMediaObject } from '../storage/media-store';
+import { resolveGifLink, validGifMediaUrl } from '../security/gif-links';
 import { SESSION_UID_HEADER, type Env, type RoomMeta, type TrayItem } from '../types';
 import { getRegistryStub } from './auth';
 
@@ -286,7 +287,8 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
-    const storageCap = env.MEDIA_BUCKET ? activeLimits.maxFileBytes : Math.min(activeLimits.maxFileBytes, 4 * 1024 * 1024);
+    // Without R2 files are stored in 1 MB pieces inside the room, so the plan limit applies (Pro: 20 MB)
+    const storageCap = activeLimits.maxFileBytes;
     if (file.size <= 0 || file.size > storageCap) {
       return Response.json(
         { error: `El archivo supera el límite de ${Math.round(storageCap / (1024 * 1024))} MB de tu plan ${activeLimits.label}.` },
@@ -394,6 +396,74 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       }),
     });
 
+    return new Response(trayRes.body, {
+      status: trayRes.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 5b. Resolve a GIF link (Tenor/Giphy/Imgur page or file) to the direct GIF: POST /api/gif-resolve
+  if (pathname === '/api/gif-resolve' && request.method === 'POST') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json({ error: 'Inicia sesión para enviar GIFs por enlace.' }, { status: 401, headers: securityHeaders() });
+    }
+    const body = (await request.json().catch(() => ({}))) as { url?: string };
+    const resolved = await resolveGifLink(String(body.url ?? ''));
+    if (!resolved) {
+      return Response.json(
+        { error: 'Ese enlace no es un GIF de Tenor, Giphy o Imgur que podamos usar.' },
+        { status: 400, headers: securityHeaders() }
+      );
+    }
+    return Response.json({ url: resolved }, { headers: securityHeaders() });
+  }
+
+  // 5c. Add a GIF by link (no upload, nothing stored): POST /api/rooms/:roomId/gif
+  const gifMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/gif$/i);
+  if (gifMatch && request.method === 'POST') {
+    const roomId = gifMatch[1];
+    const body = (await request.json().catch(() => ({}))) as {
+      token?: string;
+      url?: string;
+      sender?: string;
+      autoSpawn?: boolean;
+      aspectRatio?: number;
+    };
+    // Only a direct GIF file on an allowed host (resolve page links first with /api/gif-resolve)
+    const gifUrl = validGifMediaUrl(String(body.url ?? ''));
+    if (!gifUrl) {
+      return Response.json({ error: 'Ese enlace no es un GIF de Tenor, Giphy o Imgur que podamos usar.' }, { status: 400 });
+    }
+    const aspect = Number(body.aspectRatio);
+    const trayItem: TrayItem = {
+      id: `gif-${crypto.randomUUID().slice(0, 10)}`,
+      kind: 'image',
+      name: 'GIF',
+      sender: sanitizeDisplayName(body.sender, 'mod'),
+      createdAt: Date.now(),
+      url: gifUrl,
+      mimeType: 'image/gif',
+      aspectRatio: Number.isFinite(aspect) && aspect > 0.1 && aspect < 10 ? aspect : 1,
+    };
+
+    let callerEmail: string | undefined;
+    const uid = await getSessionUserId(request, env);
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { email?: string } };
+        callerEmail = uData.user?.email;
+      }
+    }
+
+    const stub = getRoomStub(env, roomId);
+    const trayRes = await stub.fetch('https://room/tray', {
+      method: 'POST',
+      headers: roomHeaders(uid),
+      body: JSON.stringify({ token: body.token, email: callerEmail, item: trayItem, autoSpawn: Boolean(body.autoSpawn) }),
+    });
     return new Response(trayRes.body, {
       status: trayRes.status,
       headers: { 'Content-Type': 'application/json', ...securityHeaders() },

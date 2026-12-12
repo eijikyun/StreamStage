@@ -146,6 +146,12 @@ const stage = new InteractiveStage({
 
 // What this mod sent that waits for the streamer's approval (only they see it)
 let pending = new Map();
+// Tray items this mod sent (they can delete them; Mod experto can delete anything)
+let myTrayIds = new Set();
+
+function canDeleteTrayItem(id) {
+  return modLevel === 'modexpert' || myTrayIds.has(id);
+}
 
 function canMoveLive() {
   return allowModsLive && modLevel !== 'modbeginner';
@@ -233,6 +239,23 @@ function renderTray() {
       tag.textContent = 'Esperando aprobación';
       footer.append(tag);
     }
+    if (isPending || canDeleteTrayItem(item.id)) {
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'tray-dismiss';
+      dismiss.title = isPending ? 'Retirar envío' : 'Quitar de la bandeja';
+      dismiss.textContent = '×';
+      dismiss.onclick = () => {
+        if (isPending) {
+          pending.delete(item.id);
+          renderTray();
+          socket?.send({ type: 'queue:withdraw', id: item.id });
+        } else {
+          socket?.send({ type: 'tray:remove', id: item.id });
+        }
+      };
+      footer.append(dismiss);
+    }
 
     card.append(preview, footer);
     els.trayList.append(card);
@@ -249,6 +272,8 @@ async function handleUpload(file) {
       renderTray();
       showToast('Enviado a la cola de aprobación del streamer', 3200);
     } else {
+      if (res.item) myTrayIds.add(res.item.id);
+      renderTray();
       showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Enviado a la bandeja');
     }
   } catch (err) {
@@ -304,6 +329,7 @@ function startModSession(token) {
           allowModsLive = Boolean(msg.settings?.allowModsLive);
           tray = new Map((msg.tray || []).map((i) => [i.id, i]));
           pending = new Map((msg.myPending || []).map((i) => [i.id, i]));
+          myTrayIds = new Set(msg.myTrayIds || []);
           stage.setItems(msg.stage || []);
           applyModeUI();
           if (msg.previewActive) {
@@ -311,6 +337,7 @@ function startModSession(token) {
           }
           break;
         case 'queue:resolved':
+          if (msg.approved) myTrayIds.add(msg.id);
           if (pending.delete(msg.id)) {
             renderTray();
             showToast(msg.approved ? 'El streamer aprobó tu envío' : 'El streamer descartó tu envío', 2800);
@@ -503,9 +530,15 @@ els.sendTextBtn.addEventListener('click', async () => {
     if (res.queued) {
       if (res.item) pending.set(res.item.id, res.item);
       renderTray();
-      showToast('Texto enviado a la cola de aprobación', 3000);
+      showToast(res.item?.kind === 'image' ? 'GIF enviado a la cola de aprobación' : 'Texto enviado a la cola de aprobación', 3000);
     } else {
-      showToast(allowModsLive && modLevel !== 'modbeginner' ? 'Colocado en margen fuera de cámara' : 'Texto enviado a la bandeja');
+      if (res.item) myTrayIds.add(res.item.id);
+      renderTray();
+      showToast(
+        allowModsLive && modLevel !== 'modbeginner'
+          ? 'Colocado en margen fuera de cámara'
+          : res.item?.kind === 'image' ? 'GIF enviado a la bandeja' : 'Texto enviado a la bandeja'
+      );
     }
   } catch (err) {
     showToast(err.message);

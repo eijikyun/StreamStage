@@ -71,3 +71,17 @@ No hay forma de que el usuario cancele o cambie de tarjeta desde StreamTray. Hac
 - [ ] Reembolso y pago único no dejan Pro para siempre (3.1).
 - [ ] Reenviar un webhook viejo no cambia nada (3.4).
 - [ ] Enlace al portal de cliente en el dashboard (3.6).
+- [ ] Decidir qué pasa con las cuentas `none` (ver 5): al cancelar, el webhook las pasa a `free` aunque el plan gratis esté cerrado.
+
+---
+
+## 5. Plan gratis cerrado para cuentas nuevas
+
+Desde el 2026-12-12 las cuentas nuevas no reciben el plan gratis. `FREE_PLAN_OPEN = false` en `src/config/plans.ts` hace que `signupPlan()` les dé el plan `none` («Sin plan»):
+
+- Pueden iniciar sesión y ser moderadoras en salas de otros.
+- No pueden crear salas (`NO_PLAN`) ni activar la prueba de 7 días.
+- Las cuentas que ya existían conservan su plan (`free`, `trial`, `pro`…), y los correos de `FOUNDER_EMAILS` y `VIP_EMAILS` siguen recibiendo su plan.
+- La página de planes muestra el plan Gratis como «Cerrado por ahora».
+
+Para volver a abrirlo: poner `FREE_PLAN_OPEN = true`. Las cuentas que ya quedaron en `none` no cambian solas; habría que pasarlas a `free` con una actualización en el registro.

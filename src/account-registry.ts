@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
-import { getPlanLimits, resolveDesignatedPlan, type PlanId } from './config/plans';
+import { getPlanLimits, resolveDesignatedPlan, signupPlan, type PlanId } from './config/plans';
 import type { Env, UserProfile, UserRoomSummary } from './types';
 
 const TRIAL_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -178,7 +178,7 @@ export class AccountRegistry extends DurableObject<Env> {
         body.email,
         body.name,
         body.avatarUrl ?? null,
-        'free',
+        signupPlan(),
         0,
         now
       );
@@ -219,6 +219,9 @@ export class AccountRegistry extends DurableObject<Env> {
       }
       if (user.trialUsed) {
         return Response.json({ error: 'Ya utilizaste tu prueba gratuita de 7 días.' }, { status: 400 });
+      }
+      if (user.plan === 'none') {
+        return Response.json({ error: 'Por ahora no hay pruebas gratis para cuentas nuevas. Los planes de pago se abrirán pronto.' }, { status: 403 });
       }
 
       const trialEndsAt = Date.now() + TRIAL_DURATION_MS;
@@ -292,6 +295,15 @@ export class AccountRegistry extends DurableObject<Env> {
       const limits = getPlanLimits(user.plan);
       const currentRooms = this.getRoomsForUser(user.id);
 
+      if (user.plan === 'none') {
+        return Response.json(
+          {
+            error: 'Por ahora no se pueden crear salas con cuentas nuevas. Los planes de pago se abrirán pronto.',
+            code: 'NO_PLAN',
+          },
+          { status: 403 }
+        );
+      }
       if (currentRooms.length >= limits.maxRooms) {
         return Response.json(
           {
