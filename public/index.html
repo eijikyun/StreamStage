@@ -837,10 +837,10 @@
       if (params.get('notice') === 'google_pending') {
         noticeBar.style.display = 'block';
         noticeBar.textContent =
-          'El inicio de sesión con Google está listo en el código: solo falta añadir GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET en Cloudflare Secrets. Mientras tanto puedes probar una sala en modo demo abajo.';
+          'El inicio de sesión con Google no está disponible en este momento. Puedes probar una sala ahora abajo.';
       } else if (params.get('notice') === 'auth_failed') {
         noticeBar.style.display = 'block';
-        noticeBar.textContent = 'No se pudo completar el inicio de sesión con Google. Inténtalo de nuevo.';
+        noticeBar.textContent = 'No se pudo iniciar sesión con Google. Inténtalo de nuevo.';
       }
 
       async function checkSession() {
