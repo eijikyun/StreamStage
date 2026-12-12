@@ -659,9 +659,15 @@
       </section>
 
       <section id="planes" class="section">
-        <div class="section-head">
-          <h2>Empieza gratis y escala cuando lo necesites</h2>
-          <p>Incluye prueba Pro de 7 días al crear tu cuenta con Google, sin tarjeta.</p>
+        <div class="section-head" style="display: flex; align-items: flex-end; justify-content: space-between; max-width: 780px; gap: 16px; flex-wrap: wrap">
+          <div>
+            <h2>Empieza gratis y pásate a Pro cuando quieras</h2>
+            <p>Sin contratos. Cancela cuando quieras o prueba 7 días gratis.</p>
+          </div>
+          <div style="display: inline-flex; padding: 3px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg)">
+            <button id="billMonthlyBtn" class="btn btn-primary btn-sm" type="button">Mensual</button>
+            <button id="billYearlyBtn" class="btn btn-ghost btn-sm" type="button">Anual (-18%)</button>
+          </div>
         </div>
 
         <div class="pricing-grid">
@@ -672,10 +678,10 @@
             </div>
             <ul class="feature-list">
               <li>1 sala de directo activa</li>
-              <li>Hasta 2 moderadores simultáneos</li>
-              <li>Imágenes, GIFs, texto y clips hasta 4 MB</li>
-              <li>Modo bandeja, Mods en vivo y botón de pánico</li>
-              <li>Autolimpieza automática cada 24 horas</li>
+              <li>1 moderador en Modo bandeja</li>
+              <li>Solo imágenes, GIFs y texto hasta 2 MB</li>
+              <li>Botón de pánico y enlace OBS rotable</li>
+              <li>Autolimpieza automática cada 6 horas</li>
             </ul>
             <a class="btn" style="height: 40px; width: 100%" href="/api/auth/google">
               Empezar gratis
@@ -685,18 +691,23 @@
           <div class="price-card featured">
             <div>
               <div style="font-size: 14px; font-weight: 600">Pro</div>
-              <div class="price-amount" style="margin-top: 6px">$6 <span>/ mes o $59 al año</span></div>
+              <div id="proPriceAmount" class="price-amount" style="margin-top: 6px">$6 <span>/ mes</span></div>
             </div>
             <ul class="feature-list">
-              <li>Hasta 10 salas y 25 mods simultáneos</li>
-              <li>Videos HD y audios largos hasta 20 MB</li>
+              <li>Hasta 5 salas y 15 mods simultáneos</li>
+              <li>Modo Mods en vivo desbloqueado</li>
+              <li>Videos HD y audios con sonido hasta 20 MB</li>
               <li>Biblioteca permanente de memes y sonidos</li>
-              <li>Presets de cámara y textos guardados</li>
               <li>Integración con Discord y atajos Stream Deck</li>
             </ul>
-            <a class="btn btn-primary" style="height: 40px; width: 100%" href="/api/auth/google">
-              Probar 7 días gratis
-            </a>
+            <div style="display: flex; flex-direction: column; gap: 8px">
+              <a id="proBuyBtn" class="btn btn-primary" style="height: 40px; width: 100%" href="/api/billing/checkout?cycle=monthly">
+                Suscribirme a Pro ($6/mes)
+              </a>
+              <a class="btn btn-ghost btn-sm" style="width: 100%" href="/api/auth/google">
+                o probar 7 días gratis sin tarjeta
+              </a>
+            </div>
           </div>
         </div>
       </section>
@@ -891,6 +902,28 @@
       });
 
       checkSession();
+
+      // Billing cycle toggle (Monthly vs Yearly)
+      const billMonthlyBtn = document.getElementById('billMonthlyBtn');
+      const billYearlyBtn = document.getElementById('billYearlyBtn');
+      const proPriceAmount = document.getElementById('proPriceAmount');
+      const proBuyBtn = document.getElementById('proBuyBtn');
+
+      billMonthlyBtn?.addEventListener('click', () => {
+        billMonthlyBtn.className = 'btn btn-primary btn-sm';
+        billYearlyBtn.className = 'btn btn-ghost btn-sm';
+        proPriceAmount.innerHTML = '$6 <span>/ mes</span>';
+        proBuyBtn.href = '/api/billing/checkout?cycle=monthly';
+        proBuyBtn.textContent = 'Suscribirme a Pro ($6/mes)';
+      });
+
+      billYearlyBtn?.addEventListener('click', () => {
+        billYearlyBtn.className = 'btn btn-primary btn-sm';
+        billMonthlyBtn.className = 'btn btn-ghost btn-sm';
+        proPriceAmount.innerHTML = '$59 <span>/ año</span>';
+        proBuyBtn.href = '/api/billing/checkout?cycle=yearly';
+        proBuyBtn.textContent = 'Suscribirme a Pro ($59/año)';
+      });
     </script>
   </body>
 </html>

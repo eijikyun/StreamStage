@@ -2,6 +2,7 @@ import { AccountRegistry } from './account-registry';
 import { StreamRoom } from './room';
 import { handleApiRequest } from './routes/api';
 import { handleAuthRequest } from './routes/auth';
+import { handleBillingRequest } from './routes/billing';
 import type { Env } from './types';
 
 export { StreamRoom, AccountRegistry };
@@ -23,6 +24,13 @@ export default {
     if (pathname.startsWith('/api/auth/')) {
       const authRes = await handleAuthRequest(request, env);
       if (authRes) return authRes;
+      return Response.json({ error: 'Not found' }, { status: 404 });
+    }
+
+    // 3. Billing API routes (/api/billing/*)
+    if (pathname.startsWith('/api/billing/')) {
+      const billRes = await handleBillingRequest(request, env);
+      if (billRes) return billRes;
       return Response.json({ error: 'Not found' }, { status: 404 });
     }
 

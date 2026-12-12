@@ -158,11 +158,36 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
 
-    const activeLimits = getPlanLimits(env.MEDIA_BUCKET ? 'pro' : 'free');
-    const maxBytes = activeLimits.maxFileBytes;
-    if (file.size <= 0 || file.size > maxBytes) {
+    // Resolve uploader/session plan limits (defaults to lean Free limits)
+    let effectivePlan: 'free' | 'trial' | 'pro' = 'free';
+    const uid = await getSessionUserId(request, env);
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { plan?: 'free' | 'trial' | 'pro' } };
+        if (uData.user?.plan) effectivePlan = uData.user.plan;
+      }
+    }
+
+    const activeLimits = getPlanLimits(effectivePlan);
+    if (mimeInfo.kind === 'video' && !activeLimits.allowVideoUploads) {
       return Response.json(
-        { error: `El archivo supera el límite de ${Math.round(maxBytes / (1024 * 1024))} MB.` },
+        { error: 'Los videos están disponibles en el plan Pro o durante tu prueba de 7 días.' },
+        { status: 403 }
+      );
+    }
+    if (mimeInfo.kind === 'audio' && !activeLimits.allowAudioUploads) {
+      return Response.json(
+        { error: 'Los audios están disponibles en el plan Pro o durante tu prueba de 7 días.' },
+        { status: 403 }
+      );
+    }
+
+    const storageCap = env.MEDIA_BUCKET ? activeLimits.maxFileBytes : Math.min(activeLimits.maxFileBytes, 4 * 1024 * 1024);
+    if (file.size <= 0 || file.size > storageCap) {
+      return Response.json(
+        { error: `El archivo supera el límite de ${Math.round(storageCap / (1024 * 1024))} MB de tu plan ${activeLimits.label}.` },
         { status: 413 }
       );
     }

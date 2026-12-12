@@ -89,12 +89,15 @@
     <main class="dash-main">
       <div id="trialBanner" class="trial-banner" style="display: none">
         <div>
-          <div style="font-size: 14px; font-weight: 600">Prueba Pro gratis durante 7 días</div>
+          <div style="font-size: 14px; font-weight: 600">Desbloquea StreamStage Pro</div>
           <div style="font-size: 12.5px; color: var(--muted); margin-top: 2px">
-            Desbloquea hasta 2 salas, 5 mods simultáneos y archivos más pesados sin tarjeta.
+            Videos y audios con sonido, modo Mods en vivo, hasta 5 salas y biblioteca permanente.
           </div>
         </div>
-        <button id="startTrialBtn" class="btn btn-primary" type="button">Activar 7 días gratis</button>
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <a class="btn btn-primary" href="/api/billing/checkout?cycle=monthly">Suscribirme ($6/mes)</a>
+          <button id="startTrialBtn" class="btn" type="button">Probar 7 días gratis</button>
+        </div>
       </div>
 
       <div class="dash-head">
@@ -152,8 +155,13 @@
           els.userAvatar.style.display = 'block';
         }
 
-        els.trialBanner.style.display = user.plan === 'free' && !user.trialUsed ? 'flex' : 'none';
+        els.trialBanner.style.display = user.plan !== 'pro' ? 'flex' : 'none';
+        els.startTrialBtn.style.display = user.plan === 'free' && !user.trialUsed ? 'inline-flex' : 'none';
         els.quotaText.textContent = `${rooms.length} / ${limits.maxRooms} ${limits.maxRooms === 1 ? 'sala' : 'salas'}`;
+
+        if (new URLSearchParams(location.search).get('notice') === 'billing_soon') {
+          showToast('Los pagos directos se habilitarán muy pronto. Puedes activar tu prueba Pro de 7 días.', 4000);
+        }
 
         renderRooms(rooms);
       }

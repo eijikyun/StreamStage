@@ -186,6 +186,26 @@ export class AccountRegistry extends DurableObject<Env> {
       });
     }
 
+    // Update user plan from verified billing webhook (free <-> pro)
+    const planMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/plan$/i);
+    if (planMatch && request.method === 'POST') {
+      const userId = planMatch[1];
+      const body = (await request.json().catch(() => ({}))) as {
+        plan?: PlanId;
+        billingCustomerId?: string;
+      };
+      if (body.plan !== 'free' && body.plan !== 'pro') {
+        return Response.json({ error: 'Invalid plan' }, { status: 400 });
+      }
+      this.ctx.storage.sql.exec(
+        'UPDATE users SET plan = ?, billing_customer_id = COALESCE(?, billing_customer_id) WHERE id = ?',
+        body.plan,
+        body.billingCustomerId ?? null,
+        userId
+      );
+      return Response.json({ ok: true });
+    }
+
     // Register room under user account (enforces plan maxRooms)
     if (url.pathname === '/rooms' && request.method === 'POST') {
       const body = (await request.json()) as {

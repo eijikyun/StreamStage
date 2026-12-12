@@ -10,6 +10,9 @@ export interface Env {
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   SESSION_SECRET?: string;
+  CHECKOUT_URL_MONTHLY?: string;
+  CHECKOUT_URL_YEARLY?: string;
+  BILLING_WEBHOOK_SECRET?: string;
 }
 
 export interface UserProfile {
