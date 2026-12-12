@@ -271,7 +271,7 @@
       let allowedMods = [];
       let showCamGuide = false;
       let localPreviewStream = null;
-      const rtcPeers = new Map(); // viewerId -> RTCPeerConnection
+      const rtcPeers = new Map(); // viewerId -> { pc, pendingIce }
 
       const els = {
         roomTitle: document.getElementById('roomTitle'),
@@ -558,13 +558,29 @@
                 }
                 break;
               case 'rtc:answer': {
-                const pc = rtcPeers.get(msg.fromId);
-                if (pc && msg.sdp) pc.setRemoteDescription(new RTCSessionDescription(msg.sdp)).catch(() => {});
+                const entry = rtcPeers.get(msg.fromId);
+                if (entry && msg.sdp) {
+                  entry.pc
+                    .setRemoteDescription(new RTCSessionDescription(msg.sdp))
+                    .then(async () => {
+                      for (const c of entry.pendingIce) {
+                        await entry.pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+                      }
+                      entry.pendingIce.length = 0;
+                    })
+                    .catch(() => {});
+                }
                 break;
               }
               case 'rtc:ice': {
-                const pc = rtcPeers.get(msg.fromId);
-                if (pc && msg.candidate) pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                const entry = rtcPeers.get(msg.fromId);
+                if (entry && msg.candidate) {
+                  if (entry.pc.remoteDescription) {
+                    entry.pc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                  } else {
+                    entry.pendingIce.push(msg.candidate);
+                  }
+                }
                 break;
               }
               case 'alert:added':
@@ -857,10 +873,11 @@
       async function createRtcOfferForViewer(viewerId) {
         if (!localPreviewStream) return;
         const old = rtcPeers.get(viewerId);
-        if (old) old.close();
+        if (old) old.pc.close();
 
         const pc = new RTCPeerConnection(RTC_CONFIG);
-        rtcPeers.set(viewerId, pc);
+        const entry = { pc, pendingIce: [] };
+        rtcPeers.set(viewerId, entry);
 
         for (const track of localPreviewStream.getTracks()) {
           pc.addTrack(track, localPreviewStream);
@@ -873,7 +890,7 @@
         };
 
         pc.onconnectionstatechange = () => {
-          if (pc.connectionState === 'failed' || pc.connectionState === 'closed' || pc.connectionState === 'disconnected') {
+          if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
             pc.close();
             rtcPeers.delete(viewerId);
           }
@@ -889,7 +906,7 @@
           for (const t of localPreviewStream.getTracks()) t.stop();
           localPreviewStream = null;
         }
-        for (const pc of rtcPeers.values()) pc.close();
+        for (const entry of rtcPeers.values()) entry.pc.close();
         rtcPeers.clear();
         els.studioPreviewVideo.srcObject = null;
         els.studioPreviewFloat.classList.remove('open');
@@ -901,7 +918,7 @@
       async function startStreamPreview() {
         let stream = null;
 
-        // 1. Prefer OBS Virtual Camera via getUserMedia (works seamlessly without screen-picker)
+        // 1. If OBS Virtual Camera is already visible in devices, grab it silently (0 popups)
         if (navigator.mediaDevices?.enumerateDevices && navigator.mediaDevices?.getUserMedia) {
           try {
             const devices = await navigator.mediaDevices.enumerateDevices();
@@ -924,7 +941,7 @@
           }
         }
 
-        // 2. Fallback to Screen / Window share (Chrome, Edge, Firefox)
+        // 2. Screen / Window picker (lets you pick OBS window directly in Chrome/Edge)
         if (!stream && navigator.mediaDevices?.getDisplayMedia) {
           try {
             stream = await navigator.mediaDevices.getDisplayMedia({
@@ -932,7 +949,19 @@
               audio: false,
             });
           } catch {
-            // User cancelled or embedded browser blocked display capture
+            // Cancelled or unavailable
+          }
+        }
+
+        // 3. Final fallback: default camera (picks OBS Virtual Camera if set as default)
+        if (!stream && navigator.mediaDevices?.getUserMedia) {
+          try {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: { width: { max: 854 }, height: { max: 480 }, frameRate: { max: 15 } },
+              audio: false,
+            });
+          } catch {
+            // Denied
           }
         }
 
@@ -946,6 +975,7 @@
 
         localPreviewStream = stream;
         els.studioPreviewVideo.srcObject = stream;
+        els.studioPreviewVideo.play().catch(() => {});
         els.studioPreviewFloat.classList.add('open');
         els.streamPreviewBtn.textContent = 'Detener vista';
         els.streamPreviewBtn.classList.add('btn-danger-soft');

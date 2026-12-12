@@ -99,6 +99,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="showPreviewBtn" class="btn btn-sm" type="button" style="display: none">Ver directo</button>
         <span id="modeText" style="font-size: 12.5px; color: var(--muted); display: none">Modo bandeja</span>
         <img id="modAvatar" class="avatar" alt="" style="display: none" />
         <span id="modUserLabel" style="font-size: 13px; font-weight: 500"></span>
@@ -259,6 +260,7 @@
         modPreviewVideo: document.getElementById('modPreviewVideo'),
         modPreviewSizeBtn: document.getElementById('modPreviewSizeBtn'),
         modPreviewHideBtn: document.getElementById('modPreviewHideBtn'),
+        showPreviewBtn: document.getElementById('showPreviewBtn'),
         codeForm: document.getElementById('codeForm'),
         codeInput: document.getElementById('codeInput'),
         codeSubmitBtn: document.getElementById('codeSubmitBtn'),
@@ -278,6 +280,7 @@
       let tray = new Map();
       let socket = null;
       let rtcPc = null;
+      let pendingModIce = [];
 
       makePanelDraggable(els.modPreviewFloat, els.modPreviewBar);
       els.modPreviewBar.addEventListener('pointerdown', () => {
@@ -290,26 +293,34 @@
       els.modPreviewHideBtn.onclick = () => {
         els.modPreviewFloat.classList.remove('open');
       };
+      els.showPreviewBtn.onclick = () => {
+        els.modPreviewFloat.classList.add('open');
+        socket?.send({ type: 'rtc:request_offer' });
+      };
 
       function closeModRtc() {
         if (rtcPc) {
           rtcPc.close();
           rtcPc = null;
         }
+        pendingModIce = [];
         els.modPreviewVideo.srcObject = null;
         els.modPreviewFloat.classList.remove('open');
+        els.showPreviewBtn.style.display = 'none';
       }
 
       async function handleIncomingOffer(fromId, sdp) {
-        closeModRtc();
+        if (rtcPc) rtcPc.close();
+        pendingModIce = [];
         const pc = new RTCPeerConnection(RTC_CONFIG);
         rtcPc = pc;
 
         pc.ontrack = (e) => {
-          if (e.streams && e.streams[0]) {
-            els.modPreviewVideo.srcObject = e.streams[0];
-            els.modPreviewFloat.classList.add('open');
-          }
+          const stream = (e.streams && e.streams[0]) || new MediaStream([e.track]);
+          els.modPreviewVideo.srcObject = stream;
+          els.modPreviewVideo.play().catch(() => {});
+          els.modPreviewFloat.classList.add('open');
+          els.showPreviewBtn.style.display = 'inline-flex';
         };
 
         pc.onicecandidate = (e) => {
@@ -319,6 +330,11 @@
         };
 
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
+        for (const c of pendingModIce) {
+          await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+        }
+        pendingModIce = [];
+
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         socket?.send({ type: 'rtc:answer', targetId: fromId, sdp: answer });
@@ -460,6 +476,7 @@
                 break;
               case 'rtc:stream_state':
                 if (msg.active) {
+                  els.showPreviewBtn.style.display = 'inline-flex';
                   socket?.send({ type: 'rtc:request_offer' });
                 } else {
                   closeModRtc();
@@ -472,7 +489,11 @@
                 break;
               case 'rtc:ice':
                 if (rtcPc && msg.candidate) {
-                  rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                  if (rtcPc.remoteDescription) {
+                    rtcPc.addIceCandidate(new RTCIceCandidate(msg.candidate)).catch(() => {});
+                  } else {
+                    pendingModIce.push(msg.candidate);
+                  }
                 }
                 break;
               case 'tray:added':
