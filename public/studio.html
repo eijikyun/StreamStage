@@ -899,22 +899,59 @@
       }
 
       async function startStreamPreview() {
-        try {
-          const stream = await navigator.mediaDevices.getDisplayMedia({
-            video: { width: { max: 854 }, height: { max: 480 }, frameRate: { max: 15 } },
-            audio: false,
-          });
-          localPreviewStream = stream;
-          els.studioPreviewVideo.srcObject = stream;
-          els.studioPreviewFloat.classList.add('open');
-          els.streamPreviewBtn.textContent = 'Detener vista';
-          els.streamPreviewBtn.classList.add('btn-danger-soft');
-          stream.getVideoTracks()[0]?.addEventListener('ended', stopStreamPreview);
-          socket.send({ type: 'rtc:stream_state', active: true });
-          showToast('Retransmitiendo vista ligera (480p) a tus mods');
-        } catch {
-          showToast('No se inició la retransmisión de vista');
+        let stream = null;
+
+        // 1. Prefer OBS Virtual Camera via getUserMedia (works seamlessly without screen-picker)
+        if (navigator.mediaDevices?.enumerateDevices && navigator.mediaDevices?.getUserMedia) {
+          try {
+            const devices = await navigator.mediaDevices.enumerateDevices();
+            const obsCam = devices.find(
+              (d) => d.kind === 'videoinput' && /obs virtual camera/i.test(d.label || '')
+            );
+            if (obsCam) {
+              stream = await navigator.mediaDevices.getUserMedia({
+                video: {
+                  deviceId: { exact: obsCam.deviceId },
+                  width: { ideal: 854, max: 854 },
+                  height: { ideal: 480, max: 480 },
+                  frameRate: { ideal: 15, max: 20 },
+                },
+                audio: false,
+              });
+            }
+          } catch {
+            // Fall through to screen capture
+          }
         }
+
+        // 2. Fallback to Screen / Window share (Chrome, Edge, Firefox)
+        if (!stream && navigator.mediaDevices?.getDisplayMedia) {
+          try {
+            stream = await navigator.mediaDevices.getDisplayMedia({
+              video: { width: { max: 854 }, height: { max: 480 }, frameRate: { max: 15 } },
+              audio: false,
+            });
+          } catch {
+            // User cancelled or embedded browser blocked display capture
+          }
+        }
+
+        if (!stream) {
+          showToast(
+            'Abre el Studio en Chrome o Edge, o activa "Iniciar cámara virtual" en OBS.',
+            4500
+          );
+          return;
+        }
+
+        localPreviewStream = stream;
+        els.studioPreviewVideo.srcObject = stream;
+        els.studioPreviewFloat.classList.add('open');
+        els.streamPreviewBtn.textContent = 'Detener vista';
+        els.streamPreviewBtn.classList.add('btn-danger-soft');
+        stream.getVideoTracks()[0]?.addEventListener('ended', stopStreamPreview);
+        socket.send({ type: 'rtc:stream_state', active: true });
+        showToast('Retransmitiendo vista ligera (480p) a tus mods');
       }
 
       els.streamPreviewBtn.onclick = () => {
