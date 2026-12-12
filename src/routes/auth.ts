@@ -1,4 +1,4 @@
-import { generateToken, securityHeaders } from '../security/validation';
+import { generateToken, sanitizeDisplayName, securityHeaders } from '../security/validation';
 import {
   OAUTH_COOKIE,
   SESSION_COOKIE,
@@ -182,6 +182,29 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     const reg = getRegistryStub(env);
     const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}/trial`, {
       method: 'POST',
+    });
+    return new Response(res.body, {
+      status: res.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
+  }
+
+  // 6. Update display name: POST /api/auth/name
+  if (pathname === '/api/auth/name' && request.method === 'POST') {
+    const uid = await getSessionUserId(request, env);
+    if (!uid) {
+      return Response.json({ error: 'Inicia sesión primero.' }, { status: 401, headers: securityHeaders() });
+    }
+    const body = (await request.json().catch(() => ({}))) as { name?: string };
+    const cleanName = sanitizeDisplayName(body.name, '');
+    if (!cleanName || cleanName.length < 2) {
+      return Response.json({ error: 'Escribe un nombre válido (2 a 32 caracteres).' }, { status: 400, headers: securityHeaders() });
+    }
+    const reg = getRegistryStub(env);
+    const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}/name`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: cleanName }),
     });
     return new Response(res.body, {
       status: res.status,

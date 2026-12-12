@@ -99,10 +99,14 @@
       </div>
 
       <div class="topbar-right">
+        <button id="themeToggleBtn" class="btn btn-ghost btn-icon btn-sm" type="button"></button>
         <button id="showPreviewBtn" class="btn btn-sm" type="button" style="display: none">Ver directo</button>
         <span id="modeText" style="font-size: 12.5px; color: var(--muted); display: none">Modo bandeja</span>
         <img id="modAvatar" class="avatar" alt="" style="display: none" />
-        <span id="modUserLabel" style="font-size: 13px; font-weight: 500"></span>
+        <button id="modNameBtn" class="editable-name-btn" type="button" title="Cambiar tu nombre">
+          <span id="modUserLabel"></span>
+          <span style="font-size: 11px; color: var(--muted)">✎</span>
+        </button>
       </div>
     </header>
 
@@ -231,11 +235,15 @@
         InteractiveStage,
         RTC_CONFIG,
         RoomSocket,
+        initThemeToggle,
         makePanelDraggable,
+        promptRenameUser,
         sendTextMeme,
         showToast,
         uploadMedia,
       } from '/shared.js';
+
+      initThemeToggle(document.getElementById('themeToggleBtn'));
 
       const params = new URLSearchParams(location.search);
       const roomId = params.get('room');
@@ -253,6 +261,7 @@
         modeText: document.getElementById('modeText'),
         modAvatar: document.getElementById('modAvatar'),
         modUserLabel: document.getElementById('modUserLabel'),
+        modNameBtn: document.getElementById('modNameBtn'),
         loginGate: document.getElementById('loginGate'),
         modGoogleLoginBtn: document.getElementById('modGoogleLoginBtn'),
         deniedGate: document.getElementById('deniedGate'),
@@ -354,6 +363,7 @@
         onRemove: (id) => socket?.send({ type: 'stage:remove', id }),
         onDropTrayItem: (trayId, x, y) => socket?.send({ type: 'stage:spawn', trayId, x, y }),
         onDropLocalFile: (file) => handleUpload(file),
+        onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
       });
 
       function applyModeUI() {
@@ -499,6 +509,15 @@
                   }
                 }
                 break;
+              case 'cursor:move':
+                stage.updateRemoteCursor(msg);
+                break;
+              case 'cursor:rename':
+                stage.renameRemoteCursor(msg.clientId, msg.name);
+                break;
+              case 'cursor:leave':
+                stage.removeRemoteCursor(msg.clientId);
+                break;
               case 'tray:added':
                 tray.set(msg.item.id, msg.item);
                 renderTray();
@@ -545,6 +564,12 @@
 
         currentUser = data.user;
         els.modUserLabel.textContent = currentUser.name;
+        els.modNameBtn.onclick = () =>
+          promptRenameUser(currentUser.name, (nextName) => {
+            currentUser.name = nextName;
+            els.modUserLabel.textContent = nextName;
+            socket?.send({ type: 'user:rename', name: nextName });
+          });
         if (currentUser.avatarUrl) {
           els.modAvatar.src = currentUser.avatarUrl;
           els.modAvatar.style.display = 'block';

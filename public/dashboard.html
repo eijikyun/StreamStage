@@ -79,9 +79,13 @@
       </div>
 
       <div class="topbar-right">
+        <button id="themeToggleBtn" class="btn btn-ghost btn-icon btn-sm" type="button"></button>
         <span id="planLabel" style="font-size: 12.5px; color: var(--muted)"></span>
         <img id="userAvatar" class="avatar" alt="" style="display: none" />
-        <span id="userName" style="font-size: 13px; font-weight: 500"></span>
+        <button id="userNameBtn" class="editable-name-btn" type="button" title="Cambiar tu nombre">
+          <span id="userName"></span>
+          <span style="font-size: 11px; color: var(--muted)">✎</span>
+        </button>
         <button id="logoutBtn" class="btn btn-ghost btn-sm" type="button">Salir</button>
       </div>
     </header>
@@ -125,12 +129,15 @@
     </main>
 
     <script type="module">
-      import { showToast } from '/shared.js';
+      import { initThemeToggle, promptRenameUser, showToast } from '/shared.js';
+
+      initThemeToggle(document.getElementById('themeToggleBtn'));
 
       const els = {
         planLabel: document.getElementById('planLabel'),
         userAvatar: document.getElementById('userAvatar'),
         userName: document.getElementById('userName'),
+        userNameBtn: document.getElementById('userNameBtn'),
         logoutBtn: document.getElementById('logoutBtn'),
         trialBanner: document.getElementById('trialBanner'),
         startTrialBtn: document.getElementById('startTrialBtn'),
@@ -151,6 +158,10 @@
 
         const { user, limits, rooms } = data;
         els.userName.textContent = user.name;
+        els.userNameBtn.onclick = () =>
+          promptRenameUser(els.userName.textContent, (nextName) => {
+            els.userName.textContent = nextName;
+          });
         els.planLabel.textContent = limits.label;
         if (user.plan === 'founder') {
           els.planLabel.style.background = '#111827';

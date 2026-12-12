@@ -840,14 +840,49 @@ export class StreamRoom extends DurableObject<Env> {
         }
         break;
       }
+
+      // --- Live Multiplayer Cursors (Studio & Mod board ONLY, NEVER OBS overlay) ---
+      case 'cursor:move': {
+        const x = typeof msg.x === 'number' ? clamp(msg.x, -45, 130) : 50;
+        const y = typeof msg.y === 'number' ? clamp(msg.y, -40, 125) : 50;
+        this.broadcast(
+          {
+            type: 'cursor:move',
+            clientId: att.clientId,
+            name: att.name,
+            role: att.role,
+            x,
+            y,
+          },
+          ['admin', 'mod'],
+          ws
+        );
+        break;
+      }
+
+      case 'user:rename': {
+        const nextName = sanitizeDisplayName(msg.name, att.name);
+        att.name = nextName;
+        ws.serializeAttachment(att);
+        this.broadcast(
+          { type: 'cursor:rename', clientId: att.clientId, name: nextName },
+          ['admin', 'mod'],
+          ws
+        );
+        break;
+      }
     }
   }
 
   override async webSocketClose(ws: WebSocket): Promise<void> {
+    const att = ws.deserializeAttachment() as WsAttachment | null;
     try {
       ws.close();
     } catch {
       // ignore
+    }
+    if (att?.clientId) {
+      this.broadcast({ type: 'cursor:leave', clientId: att.clientId }, ['admin', 'mod']);
     }
     this.broadcastPresence();
   }

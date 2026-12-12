@@ -23,6 +23,7 @@
       </div>
 
       <div class="topbar-right">
+        <button id="themeToggleBtn" class="btn btn-ghost btn-icon btn-sm" type="button"></button>
         <label class="toggle" title="Permite a tus mods arrastrar y mover elementos directo en el lienzo">
           <input id="allowModsToggle" type="checkbox" />
           <span>Mods en vivo</span>
@@ -250,11 +251,14 @@
         RTC_CONFIG,
         RoomSocket,
         copyText,
+        initThemeToggle,
         makePanelDraggable,
         sendTextMeme,
         showToast,
         uploadMedia,
       } from '/shared.js';
+
+      initThemeToggle(document.getElementById('themeToggleBtn'));
 
       const params = new URLSearchParams(location.search);
       const roomId = params.get('room');
@@ -357,6 +361,7 @@
         onSelect: (item) => renderSelectionBar(item),
         onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
         onDropLocalFile: async (file) => handleUpload(file, true),
+        onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
       });
 
       function renderSelectionBar(item) {
@@ -583,6 +588,15 @@
                 }
                 break;
               }
+              case 'cursor:move':
+                stage.updateRemoteCursor(msg);
+                break;
+              case 'cursor:rename':
+                stage.renameRemoteCursor(msg.clientId, msg.name);
+                break;
+              case 'cursor:leave':
+                stage.removeRemoteCursor(msg.clientId);
+                break;
               case 'alert:added':
                 alerts.set(msg.alert.id, msg.alert);
                 renderAlerts();

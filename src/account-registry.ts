@@ -207,6 +207,23 @@ export class AccountRegistry extends DurableObject<Env> {
       return Response.json({ ok: true });
     }
 
+    // Update user display name
+    const nameMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/name$/i);
+    if (nameMatch && request.method === 'POST') {
+      const userId = nameMatch[1];
+      const body = (await request.json().catch(() => ({}))) as { name?: string };
+      const cleanName = String(body.name ?? '').trim().slice(0, 32);
+      if (!cleanName) {
+        return Response.json({ error: 'Nombre inválido' }, { status: 400 });
+      }
+      this.ctx.storage.sql.exec('UPDATE users SET name = ? WHERE id = ?', cleanName, userId);
+      const updated = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', userId)
+        .toArray();
+      if (!updated.length) return Response.json({ error: 'User not found' }, { status: 404 });
+      return Response.json({ ok: true, user: this.normalizeUser(updated[0]) });
+    }
+
     // Register room under user account (enforces plan maxRooms)
     if (url.pathname === '/rooms' && request.method === 'POST') {
       const body = (await request.json()) as {

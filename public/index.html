@@ -42,7 +42,7 @@
         scroll-behavior: smooth;
       }
       body {
-        background: #ffffff;
+        background: var(--surface);
       }
 
       /* Sticky minimalist nav */
@@ -51,8 +51,7 @@
         top: 0;
         z-index: 40;
         height: 58px;
-        background: rgba(255, 255, 255, 0.88);
-        backdrop-filter: blur(10px);
+        background: var(--surface);
         border-bottom: 1px solid var(--border);
       }
       .nav-inner {
@@ -431,7 +430,7 @@
         border: 1px solid var(--border);
         border-radius: 14px;
         padding: 26px;
-        background: #ffffff;
+        background: var(--surface);
         display: flex;
         flex-direction: column;
         gap: 18px;
@@ -504,8 +503,11 @@
           <a href="#planes">Planes</a>
         </nav>
 
-        <div id="navAuth" style="display: flex; align-items: center; gap: 8px">
-          <a class="btn btn-primary" href="/api/auth/google">Iniciar sesión</a>
+        <div style="display: flex; align-items: center; gap: 8px">
+          <button id="themeToggleBtn" class="btn btn-ghost btn-icon" type="button" title="Cambiar tema"></button>
+          <div id="navAuth" style="display: flex; align-items: center; gap: 8px">
+            <a class="btn btn-primary" href="/api/auth/google">Iniciar sesión</a>
+          </div>
         </div>
       </div>
     </header>
@@ -735,7 +737,9 @@
     </footer>
 
     <script type="module">
-      import { showToast } from '/shared.js';
+      import { initThemeToggle, showToast } from '/shared.js';
+
+      initThemeToggle(document.getElementById('themeToggleBtn'));
 
       // --- 1. Choreographed Multiplayer Cursor & Meme Showcase ---
       const c1 = document.getElementById('cursorMod1');

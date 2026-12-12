@@ -4,6 +4,7 @@
   --bg: #fafafa;
   --surface: #ffffff;
   --surface-subtle: #f5f6f8;
+  --backstage: #e9ecf1;
   --border: #e5e7eb;
   --border-strong: #d1d5db;
   --text: #111827;
@@ -11,6 +12,7 @@
   --muted-light: #9ca3af;
   --ink: #111827;
   --ink-hover: #1f2937;
+  --ink-text: #ffffff;
   --accent: #5b4bff;
   --accent-soft: rgba(91, 75, 255, 0.08);
   --select-blue: #2563eb;
@@ -19,8 +21,32 @@
   --danger: #dc2626;
   --danger-bg: #fef2f2;
   --danger-border: #fecaca;
+  --dot-color: #d1d5db;
   --radius: 10px;
   --font: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
+
+[data-theme="dark"] {
+  --bg: #0b0e14;
+  --surface: #111827;
+  --surface-subtle: #1a2234;
+  --backstage: #171e2e;
+  --border: #1f2937;
+  --border-strong: #374151;
+  --text: #f3f4f6;
+  --muted: #9ca3af;
+  --muted-light: #6b7280;
+  --ink: #f9fafb;
+  --ink-hover: #e5e7eb;
+  --ink-text: #111827;
+  --danger: #f87171;
+  --danger-bg: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.35);
+  --dot-color: #263044;
+}
+
+[data-theme="dark"] .brand img {
+  filter: drop-shadow(0 0 1px rgba(255, 255, 255, 0.25));
 }
 
 * {
@@ -73,7 +99,7 @@ button, input, select {
 .btn-primary {
   background: var(--ink);
   border-color: var(--ink);
-  color: #ffffff;
+  color: var(--ink-text);
 }
 
 .btn-primary:hover {
@@ -321,7 +347,7 @@ button, input, select {
   width: 100%;
   max-width: calc((100vh - 148px) * (16 / 9));
   aspect-ratio: 16 / 9;
-  background: #e9ecf1;
+  background: var(--backstage);
   border: 1px solid var(--border);
   border-radius: 12px;
   display: flex;
@@ -337,7 +363,7 @@ button, input, select {
   top: 8px;
   font-size: 11px;
   font-weight: 500;
-  color: #64748b;
+  color: var(--muted);
   pointer-events: none;
 }
 
@@ -345,10 +371,10 @@ button, input, select {
   position: relative;
   width: 76%;
   aspect-ratio: 16 / 9;
-  background-color: #ffffff;
-  background-image: radial-gradient(#d1d5db 1px, transparent 1px);
+  background-color: var(--surface);
+  background-image: radial-gradient(var(--dot-color) 1px, transparent 1px);
   background-size: 20px 20px;
-  border: 1.5px solid #cbd5e1;
+  border: 1.5px solid var(--border-strong);
   border-radius: 6px;
   overflow: visible;
   user-select: none;
@@ -872,4 +898,44 @@ button, input, select {
   border-radius: 8px;
   font-size: 12.5px;
   background: var(--bg);
+}
+
+/* Remote multiplayer cursors (board ONLY, never visible in OBS) */
+.remote-cursor {
+  position: absolute;
+  pointer-events: none;
+  z-index: 999;
+  transition: left 0.09s linear, top 0.09s linear, opacity 0.25s ease;
+  will-change: left, top;
+}
+
+.remote-cursor-label {
+  margin-left: 12px;
+  margin-top: -3px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.editable-name-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 4px 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.editable-name-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--border);
 }
