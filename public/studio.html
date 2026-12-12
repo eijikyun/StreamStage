@@ -292,9 +292,16 @@
       // The owner needs no token in the URL: their Google session is enough.
       const hashParams = new URLSearchParams(location.hash.slice(1));
       let token = hashParams.get('dock') || '';
+      let fromOldLink = false;
       if (params.has('token')) {
-        // Old links carried the admin token in the URL: drop it from the address bar and history
-        history.replaceState(null, '', `/studio?room=${encodeURIComponent(roomId || '')}${location.hash}`);
+        // Old links carried the admin token in the query: move it to the fragment (never sent to servers or
+        // logs) so anonymous rooms from before Google login still open; owned rooms also need the session.
+        if (!token) {
+          token = params.get('token') || '';
+          fromOldLink = Boolean(token);
+        }
+        const frag = token ? `#dock=${encodeURIComponent(token)}` : '';
+        history.replaceState(null, '', `/studio?room=${encodeURIComponent(roomId || '')}${frag}`);
       }
       let canManage = false;
 
@@ -376,7 +383,7 @@
         const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(token)}`);
         const data = await res.json().catch(() => ({}));
         if (!res.ok || data.role !== 'admin') {
-          if (data.ownerOnly && !token) {
+          if (data.ownerOnly && (!token || fromOldLink)) {
             // Owned room and no session (or another account): sign in as the owner
             location.href = `/api/auth/google?returnTo=${encodeURIComponent(`/studio?room=${roomId}`)}`;
           } else {

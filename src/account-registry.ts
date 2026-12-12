@@ -262,13 +262,17 @@ export class AccountRegistry extends DurableObject<Env> {
       return Response.json({ ok: true });
     }
 
-    // Is this room still registered under its owner? (rooms use it to lock themselves after a delete)
+    // Is this room registered, and to whom? (rooms use it to adopt their owner or lock themselves after a delete)
     const existsMatch = url.pathname.match(/^\/rooms\/([a-z0-9-]+)\/exists$/i);
     if (existsMatch && request.method === 'GET') {
       const rows = this.ctx.storage.sql
-        .exec<{ id: string }>('SELECT id FROM rooms WHERE id = ?', existsMatch[1])
+        .exec<{ owner_user_id: string; email: string | null }>(
+          'SELECT r.owner_user_id, u.email FROM rooms r LEFT JOIN users u ON u.id = r.owner_user_id WHERE r.id = ?',
+          existsMatch[1]
+        )
         .toArray();
-      return Response.json({ exists: rows.length > 0 });
+      if (!rows.length) return Response.json({ exists: false });
+      return Response.json({ exists: true, ownerUserId: rows[0].owner_user_id, ownerEmail: rows[0].email ?? undefined });
     }
 
     // Delete room owned by user

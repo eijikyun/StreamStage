@@ -187,24 +187,45 @@ export class StreamRoom extends DurableObject<Env> {
   }
 
   /**
-   * Rooms "deleted" before rooms were really destroyed kept working with their admin link.
-   * Once per instance, confirm an owned room is still registered; if not, lock it.
+   * Reconcile the room with the account registry (the source of truth for ownership), once per room:
+   * - Older rooms were created without `ownerUserId` but registered to an account: adopt that owner,
+   *   otherwise the owner's session is refused now that the studio link carries no token.
+   * - Rooms "deleted" before rooms were really destroyed kept working with their admin link: lock them.
+   * The result is persisted, so hibernation wake-ups don't hit the registry again.
    */
   private async checkStillRegistered(): Promise<void> {
-    if (this.registryChecked || this.disabled || !this.meta?.ownerUserId) return;
+    if (this.registryChecked || this.disabled || !this.meta) return;
     if (Date.now() - this.meta.createdAt < REGISTRY_GRACE_MS) return;
     this.registryChecked = true;
+    if (await this.ctx.storage.get<string>('registryState')) return;
     try {
       const res = await this.getRegistry().fetch(
         `https://registry/rooms/${encodeURIComponent(this.meta.roomId)}/exists`
       );
-      if (!res.ok) return;
-      const data = (await res.json()) as { exists?: boolean };
-      if (data.exists === false) {
-        this.disabled = true;
-        await this.ctx.storage.put('disabled', true);
-        for (const ws of this.ctx.getWebSockets()) {
-          try { ws.close(4004, 'Room deleted'); } catch {}
+      if (!res.ok) {
+        this.registryChecked = false;
+        return;
+      }
+      const data = (await res.json()) as { exists?: boolean; ownerUserId?: string; ownerEmail?: string };
+      if (data.exists) {
+        if (!this.meta.ownerUserId && data.ownerUserId) {
+          this.meta.ownerUserId = data.ownerUserId;
+          if (data.ownerEmail && isValidEmail(data.ownerEmail)) {
+            this.meta.ownerEmail = data.ownerEmail.trim().toLowerCase();
+          }
+          await this.ctx.storage.put('meta', this.meta);
+        }
+        await this.ctx.storage.put('registryState', 'verified');
+      } else if (data.exists === false) {
+        if (this.meta.ownerUserId) {
+          this.disabled = true;
+          await this.ctx.storage.put('disabled', true);
+          for (const ws of this.ctx.getWebSockets()) {
+            try { ws.close(4004, 'Room deleted'); } catch {}
+          }
+        } else {
+          // Anonymous room from before Google login existed: keeps working with its admin token
+          await this.ctx.storage.put('registryState', 'anonymous');
         }
       }
     } catch {
