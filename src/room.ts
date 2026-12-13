@@ -61,6 +61,10 @@ const RATE_WINDOW_MS = 60 * 1000;
 const MAX_FILES_PER_CALLER = 20;
 const MAX_FILES_PER_ROOM = 60;
 const MAX_TEXTS_PER_CALLER = 30;
+// Drawing and writing straight on the board
+const MAX_BOARD_ITEMS_PER_CALLER = 90; // per minute
+const MAX_DRAWINGS_ON_STAGE = 60;
+const MAX_POINTS_PER_STROKE = 400;
 
 type AuthResult = { role: Role; via: AuthVia };
 type MediaRow = { key: string; size: number; created_at: number; src: 'sqlite' | 'r2' };
@@ -1186,6 +1190,114 @@ export class StreamRoom extends DurableObject<Env> {
         await this.persistState();
         await this.scheduleNextAlarm();
         this.broadcast({ type: 'stage:added', item: stageItem });
+        break;
+      }
+
+      case 'stage:draw': {
+        // A pen stroke drawn on the board. Points arrive in stage % and are stored
+        // relative to their own box, so the drawing can be moved, resized and rotated.
+        if (!canEditStage) return;
+        if (!this.takeRate([[`board:${att.email ?? att.clientId}`, MAX_BOARD_ITEMS_PER_CALLER]])) return;
+        let drawings = 0;
+        for (const it of this.stage.values()) if (it.kind === 'drawing') drawings++;
+        if (drawings >= MAX_DRAWINGS_ON_STAGE) {
+          ws.send(JSON.stringify({ type: 'notice', message: 'Hay demasiados dibujos en el directo. Borra alguno para seguir dibujando.' }));
+          return;
+        }
+        const raw = Array.isArray(msg.points) ? (msg.points as unknown[]) : [];
+        const pts: number[] = [];
+        for (let i = 0; i + 1 < raw.length && pts.length < MAX_POINTS_PER_STROKE * 2; i += 2) {
+          const px = Number(raw[i]);
+          const py = Number(raw[i + 1]);
+          if (!Number.isFinite(px) || !Number.isFinite(py)) return;
+          pts.push(clamp(px, 0, 100), clamp(py, 0, 100));
+        }
+        if (pts.length < 2) return;
+        if (pts.length === 2) pts.push(pts[0] + 0.01, pts[1]); // a dot
+
+        const strokeWidth = clamp(Number(msg.strokeWidth) || 0.4, 0.15, 3);
+        // Pad the box by the stroke so thick lines are not clipped
+        const padX = strokeWidth / 2;
+        const padY = (strokeWidth * 16) / 9 / 2;
+        let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+        for (let i = 0; i < pts.length; i += 2) {
+          minX = Math.min(minX, pts[i]); maxX = Math.max(maxX, pts[i]);
+          minY = Math.min(minY, pts[i + 1]); maxY = Math.max(maxY, pts[i + 1]);
+        }
+        minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+        const w = Math.max(maxX - minX, 0.5);
+        const h = Math.max(maxY - minY, 0.5);
+        const points = pts.map((v, i) => Math.round(((i % 2 === 0 ? v - minX : v - minY) / (i % 2 === 0 ? w : h)) * 1000));
+
+        this.topZ += 1;
+        const item: StageItem = {
+          id: `stg-${crypto.randomUUID().slice(0, 8)}`,
+          kind: 'drawing',
+          name: 'Dibujo',
+          sender: att.name || (att.role === 'admin' ? 'streamer' : 'mod'),
+          createdAt: Date.now(),
+          points,
+          strokeColor: sanitizeHexColor(typeof msg.color === 'string' ? msg.color : undefined, '#ffffff'),
+          strokeWidth,
+          x: minX,
+          y: minY,
+          width: w,
+          height: h,
+          rotation: 0,
+          zIndex: this.topZ,
+          opacity: 1,
+          volume: 0,
+          muted: true,
+          loop: false,
+          expiresAt: this.settings.defaultDurationSec > 0 ? Date.now() + this.settings.defaultDurationSec * 1000 : null,
+        };
+        this.stage.set(item.id, item);
+        await this.persistState();
+        await this.scheduleNextAlarm();
+        this.broadcast({ type: 'stage:added', item });
+        break;
+      }
+
+      case 'stage:text': {
+        // Text written straight on the board (no tray, no approval: only who can edit the board)
+        if (!canEditStage) return;
+        if (!this.takeRate([[`board:${att.email ?? att.clientId}`, MAX_BOARD_ITEMS_PER_CALLER]])) return;
+        const text = sanitizePlainText(msg.text, 200);
+        if (!text) return;
+        const fontSize = clamp(Number(msg.fontSize) || 56, 20, 160);
+        const longest = Math.max(...text.split('\n').map((l) => l.length));
+        const lines = Math.min(6, Math.ceil(text.length / Math.max(1, Math.min(longest, 28))));
+        const width = clamp(((Math.min(longest, 28) * fontSize * 0.68 + 96) / 1920) * 100, 6, 75);
+        const height = clamp(((lines * fontSize * 1.2 + 24) / 1080) * 100, 4, 60);
+        const cx = clamp(Number(msg.x) || 50, 0, 100);
+        const cy = clamp(Number(msg.y) || 50, 0, 100);
+        this.topZ += 1;
+        const item: StageItem = {
+          id: `stg-${crypto.randomUUID().slice(0, 8)}`,
+          kind: 'text',
+          name: 'Texto',
+          sender: att.name || (att.role === 'admin' ? 'streamer' : 'mod'),
+          createdAt: Date.now(),
+          text,
+          textColor: sanitizeHexColor(typeof msg.color === 'string' ? msg.color : undefined, '#ffffff'),
+          bgColor: 'transparent',
+          fontSize,
+          x: clamp(cx - width / 2, -40, 120),
+          y: clamp(cy - height / 2, -35, 115),
+          width,
+          height,
+          rotation: 0,
+          zIndex: this.topZ,
+          opacity: 1,
+          volume: 0,
+          muted: true,
+          loop: false,
+          expiresAt: this.settings.defaultDurationSec > 0 ? Date.now() + this.settings.defaultDurationSec * 1000 : null,
+        };
+        this.stage.set(item.id, item);
+        await this.persistState();
+        await this.scheduleNextAlarm();
+        this.broadcast({ type: 'stage:added', item });
         break;
       }
 

@@ -430,10 +430,35 @@ export class RoomSocket {
 }
 
 /**
+ * SVG for a pen drawing. Points are x,y pairs 0..1000 inside the item box; the stroke
+ * width is a % of the stage width (--stage-w), so it looks the same on the board and in OBS.
+ */
+export function buildDrawingSvg(item) {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', '0 0 1000 1000');
+  svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('class', 'drawing-svg');
+  const line = document.createElementNS(ns, 'polyline');
+  const pts = Array.isArray(item.points) ? item.points : [];
+  let attr = '';
+  for (let i = 0; i + 1 < pts.length; i += 2) attr += `${Number(pts[i]) || 0},${Number(pts[i + 1]) || 0} `;
+  line.setAttribute('points', attr);
+  line.setAttribute('fill', 'none');
+  line.setAttribute('stroke', /^#[0-9a-f]{6}$/i.test(item.strokeColor || '') ? item.strokeColor : '#ffffff');
+  line.setAttribute('stroke-linecap', 'round');
+  line.setAttribute('stroke-linejoin', 'round');
+  line.setAttribute('vector-effect', 'non-scaling-stroke');
+  line.style.strokeWidth = `calc(var(--stage-w, 1920px) * ${(Number(item.strokeWidth) || 0.4) / 100})`;
+  svg.appendChild(line);
+  return svg;
+}
+
+/**
  * Interactive 16:9 Stage Controller (used by Studio and by Mod Panel when Mods Live is ON).
  */
 export class InteractiveStage {
-  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove }) {
+  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove, onDraw, onAddText }) {
     this.canvasEl = canvasEl;
     this.canEdit = canEdit;
     this.onUpdate = onUpdate;
@@ -442,6 +467,11 @@ export class InteractiveStage {
     this.onDropTrayItem = onDropTrayItem;
     this.onDropLocalFile = onDropLocalFile;
     this.onCursorMove = onCursorMove;
+    this.onDraw = onDraw;
+    this.onAddText = onAddText;
+    this.tool = 'select'; // select | pen | text
+    this.penColor = '#ef4444';
+    this.penWidth = 0.5; // % of the stage width
 
     this.items = new Map();
     this.nodes = new Map();
@@ -452,6 +482,198 @@ export class InteractiveStage {
     this.lastCursorEmit = 0;
 
     this.setupCanvasEvents();
+    this.setupStageWidthVar();
+    if (onDraw || onAddText) this.setupBoardTools();
+  }
+
+  // --stage-w lets drawings and text scale with the board, exactly like in OBS
+  setupStageWidthVar() {
+    const apply = () => this.canvasEl.style.setProperty('--stage-w', `${this.canvasEl.clientWidth}px`);
+    apply();
+    if (typeof ResizeObserver !== 'undefined') new ResizeObserver(apply).observe(this.canvasEl);
+  }
+
+  // --- Board tools: move, pen and text (only shown to whoever can edit the board) ---
+  setupBoardTools() {
+    const desk = this.canvasEl.closest('.stage-desk') || this.canvasEl;
+    const bar = document.createElement('div');
+    bar.className = 'board-tools';
+    const icons = {
+      select: '<path d="M5 3l14 8-6 1.6L10 19z"/>',
+      pen: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>',
+      text: '<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>',
+    };
+    const labels = { select: 'Mover (V)', pen: 'Dibujar (B)', text: 'Escribir texto (T)' };
+    this.toolButtons = {};
+    for (const tool of ['select', 'pen', 'text']) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'board-tool';
+      b.title = labels[tool];
+      b.setAttribute('aria-label', labels[tool]);
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icons[tool]}</svg>`;
+      b.addEventListener('click', () => this.setTool(tool));
+      this.toolButtons[tool] = b;
+      bar.appendChild(b);
+    }
+    const sep = document.createElement('span');
+    sep.className = 'board-tools-sep';
+    bar.appendChild(sep);
+
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = this.penColor;
+    color.className = 'board-color';
+    color.title = 'Color';
+    color.setAttribute('aria-label', 'Color');
+    color.addEventListener('input', () => (this.penColor = color.value));
+    bar.appendChild(color);
+
+    const sizes = [
+      [0.25, 'Fino'],
+      [0.5, 'Medio'],
+      [1.1, 'Grueso'],
+    ];
+    this.sizeButtons = [];
+    for (const [w, label] of sizes) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'board-tool board-size';
+      b.title = `Trazo ${label.toLowerCase()}`;
+      b.setAttribute('aria-label', b.title);
+      const dot = document.createElement('span');
+      dot.style.width = dot.style.height = `${Math.round(4 + w * 7)}px`;
+      b.appendChild(dot);
+      b.addEventListener('click', () => {
+        this.penWidth = w;
+        this.sizeButtons.forEach(([bw, bb]) => bb.classList.toggle('active', bw === w));
+      });
+      this.sizeButtons.push([w, b]);
+      bar.appendChild(b);
+    }
+    this.sizeButtons.forEach(([bw, bb]) => bb.classList.toggle('active', bw === this.penWidth));
+
+    desk.appendChild(bar);
+    this.toolsBar = bar;
+    this.setTool('select');
+    this.toolsBar.hidden = !this.canEdit;
+
+    document.addEventListener('keydown', (e) => {
+      if (!this.canEdit || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
+      const key = e.key.toLowerCase();
+      if (key === 'v') this.setTool('select');
+      else if (key === 'b' || key === 'p') this.setTool('pen');
+      else if (key === 't') this.setTool('text');
+      else if (key === 'escape') this.setTool('select');
+    });
+  }
+
+  setTool(tool) {
+    this.tool = tool;
+    if (this.toolButtons) {
+      for (const [t, b] of Object.entries(this.toolButtons)) b.classList.toggle('active', t === tool);
+    }
+    this.canvasEl.classList.toggle('tool-pen', tool === 'pen');
+    this.canvasEl.classList.toggle('tool-text', tool === 'text');
+    if (tool !== 'select') this.select(null);
+  }
+
+  stagePoint(e) {
+    const rect = this.canvasEl.getBoundingClientRect();
+    return [((e.clientX - rect.left) / rect.width) * 100, ((e.clientY - rect.top) / rect.height) * 100];
+  }
+
+  startStroke(e) {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'stroke-preview');
+    svg.setAttribute('viewBox', '0 0 100 100');
+    svg.setAttribute('preserveAspectRatio', 'none');
+    const line = document.createElementNS(ns, 'polyline');
+    line.setAttribute('fill', 'none');
+    line.setAttribute('stroke', this.penColor);
+    line.setAttribute('stroke-linecap', 'round');
+    line.setAttribute('stroke-linejoin', 'round');
+    line.setAttribute('vector-effect', 'non-scaling-stroke');
+    line.style.strokeWidth = `calc(var(--stage-w) * ${this.penWidth / 100})`;
+    svg.appendChild(line);
+    this.canvasEl.appendChild(svg);
+
+    const clampPct = (v) => Math.max(0, Math.min(100, v));
+    const pts = [];
+    const add = (ev) => {
+      const [x, y] = this.stagePoint(ev).map(clampPct);
+      const n = pts.length;
+      if (n >= 2 && Math.hypot(x - pts[n - 2], (y - pts[n - 1]) * (9 / 16)) < 0.2) return;
+      pts.push(+x.toFixed(2), +y.toFixed(2));
+      let attr = '';
+      for (let i = 0; i < pts.length; i += 2) attr += `${pts[i]},${pts[i + 1]} `;
+      line.setAttribute('points', attr);
+    };
+    add(e);
+
+    const onMove = (ev) => {
+      const list = ev.getCoalescedEvents?.();
+      for (const c of list?.length ? list : [ev]) add(c);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      // Keep at most 400 points (the server limit) by thinning evenly
+      let out = pts;
+      if (pts.length > 800) {
+        const step = Math.ceil(pts.length / 2 / 400);
+        out = [];
+        for (let i = 0; i < pts.length; i += 2 * step) out.push(pts[i], pts[i + 1]);
+        out.push(pts[pts.length - 2], pts[pts.length - 1]);
+      }
+      this.onDraw?.({ points: out, color: this.penColor, strokeWidth: this.penWidth });
+      // The real item arrives from the server in a moment; keep the preview until then
+      setTimeout(() => svg.remove(), 700);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  // Inline text box on the board: Enter adds it, Esc cancels
+  openTextInput(xPct, yPct, { initial = '', onDone } = {}) {
+    this.textInput?.remove();
+    const input = document.createElement('textarea');
+    input.className = 'board-text-input';
+    input.rows = 1;
+    input.maxLength = 200;
+    input.value = initial;
+    input.placeholder = 'Escribe y pulsa Enter';
+    input.style.left = `${Math.max(0, Math.min(80, xPct))}%`;
+    input.style.top = `${Math.max(0, Math.min(92, yPct))}%`;
+    input.style.color = this.penColor;
+    this.canvasEl.appendChild(input);
+    this.textInput = input;
+    setTimeout(() => input.focus(), 0);
+
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const text = input.value.trim();
+      input.remove();
+      if (this.textInput === input) this.textInput = null;
+      if (commit && text) onDone?.(text);
+    };
+    input.addEventListener('keydown', (ev) => {
+      ev.stopPropagation();
+      if (ev.key === 'Enter' && !ev.shiftKey) {
+        ev.preventDefault();
+        finish(true);
+      } else if (ev.key === 'Escape') {
+        finish(false);
+      }
+    });
+    input.addEventListener('blur', () => finish(true));
+    input.addEventListener('pointerdown', (ev) => ev.stopPropagation());
   }
 
   getCursorColor(clientId) {
@@ -506,6 +728,10 @@ export class InteractiveStage {
   setCanEdit(flag) {
     this.canEdit = flag;
     if (!flag) this.select(null);
+    if (this.toolsBar) {
+      this.toolsBar.hidden = !flag;
+      if (!flag) this.setTool('select');
+    }
     this.renderAll();
   }
 
@@ -571,6 +797,26 @@ export class InteractiveStage {
         this.select(null);
       }
     });
+
+    // Pen and text tools take the pointer before the items under it (capture phase)
+    dropTarget.addEventListener(
+      'pointerdown',
+      (e) => {
+        if (!this.canEdit || this.tool === 'select' || e.button !== 0) return;
+        if (e.target.closest('.board-tools, .board-text-input')) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.tool === 'pen') {
+          this.startStroke(e);
+        } else if (this.tool === 'text') {
+          const [x, y] = this.stagePoint(e);
+          this.openTextInput(x, y, {
+            onDone: (text) => this.onAddText?.({ text, x, y: y + 2, color: this.penColor, fontSize: 56 }),
+          });
+        }
+      },
+      true
+    );
 
     // Emit local cursor coordinates to other Studio/Mod users (throttled ~20fps, never sent to OBS)
     dropTarget.addEventListener('pointermove', (e) => {
@@ -657,16 +903,41 @@ export class InteractiveStage {
       } else if (item.kind === 'text') {
         const box = document.createElement('div');
         box.className = 'stage-text-box';
-        box.textContent = item.text || '';
-        box.style.color = item.textColor || '#ffffff';
-        box.style.background = item.bgColor || 'transparent';
-        box.style.fontSize = `${Math.max(12, Math.round((item.fontSize || 42) * 0.45))}px`;
         node.appendChild(box);
+        // Double-click a text to change it
+        node.addEventListener('dblclick', () => {
+          const current = this.items.get(item.id);
+          if (!this.canEdit || !current) return;
+          this.openTextInput(current.x, current.y, {
+            initial: current.text || '',
+            onDone: (text) => {
+              // Same box width rule as the server uses for new board texts
+              const longest = Math.max(...text.split('\n').map((l) => l.length));
+              const fs = current.fontSize || 56;
+              const width = Math.max(6, Math.min(75, ((Math.min(longest, 28) * fs * 0.68 + 96) / 1920) * 100));
+              const patch = { text, width };
+              Object.assign(current, patch);
+              this.renderItem(current);
+              this.onUpdate?.(item.id, patch, true);
+            },
+          });
+        });
+      } else if (item.kind === 'drawing') {
+        node.appendChild(buildDrawingSvg(item));
       }
 
       this.attachItemInteractions(node, item.id);
       this.canvasEl.appendChild(node);
       this.nodes.set(item.id, node);
+    }
+
+    if (item.kind === 'text') {
+      const box = node.querySelector('.stage-text-box');
+      box.textContent = item.text || '';
+      box.style.color = item.textColor || '#ffffff';
+      box.style.background = item.bgColor || 'transparent';
+      // Same size relative to the board as in OBS (font size is in 1920-wide pixels)
+      box.style.fontSize = `calc(var(--stage-w, 860px) * ${(item.fontSize || 42) / 1920})`;
     }
 
     node.style.left = `${item.x}%`;

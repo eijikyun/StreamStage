@@ -142,6 +142,8 @@ const stage = new InteractiveStage({
   onDropTrayItem: (trayId, x, y) => socket?.send({ type: 'stage:spawn', trayId, x, y }),
   onDropLocalFile: (file) => handleUpload(file),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
+  onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
+  onAddText: (t) => socket?.send({ type: 'stage:text', ...t }),
 });
 
 // What this mod sent that waits for the streamer's approval (only they see it)
@@ -342,6 +344,9 @@ function startModSession(token) {
             renderTray();
             showToast(msg.approved ? 'El streamer aprobó tu envío' : 'El streamer descartó tu envío', 2800);
           }
+          break;
+        case 'notice':
+          showToast(msg.message);
           break;
         case 'mod:level':
           modLevel = msg.modLevel || 'modbeginner';

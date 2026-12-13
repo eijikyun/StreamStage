@@ -1038,3 +1038,118 @@ button, input, select {
   margin-left: auto;
   margin-right: 8px;
 }
+
+/* --- Board tools: move, pen, text --- */
+.board-tools {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
+}
+
+.board-tools[hidden] {
+  display: none;
+}
+
+.board-tool {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.board-tool:hover {
+  background: var(--backstage);
+  color: var(--text);
+}
+
+.board-tool.active {
+  background: var(--select-blue);
+  color: #ffffff;
+}
+
+.board-size span {
+  display: block;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.board-tools-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--border);
+}
+
+.board-color {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: none;
+  cursor: pointer;
+}
+
+.stage-canvas.tool-pen,
+.stage-canvas.tool-pen .stage-item {
+  cursor: crosshair !important;
+}
+
+.stage-canvas.tool-text,
+.stage-canvas.tool-text .stage-item {
+  cursor: text !important;
+}
+
+.stroke-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 9999;
+}
+
+.stage-item .drawing-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.board-text-input {
+  position: absolute;
+  z-index: 10000;
+  min-width: 160px;
+  max-width: 60%;
+  padding: 4px 8px;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  background: rgba(17, 24, 39, 0.85);
+  border: 1.5px solid var(--select-blue);
+  border-radius: 6px;
+  outline: none;
+  resize: none;
+}
+
+.board-text-input::placeholder {
+  color: rgba(255, 255, 255, 0.55);
+}

@@ -152,6 +152,8 @@ const stage = new InteractiveStage({
   onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
   onDropLocalFile: async (file) => handleUpload(file, true),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
+  onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
+  onAddText: (t) => socket?.send({ type: 'stage:text', ...t }),
 });
 
 function renderSelectionBar(item) {

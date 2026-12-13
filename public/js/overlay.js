@@ -1,4 +1,4 @@
-import { RoomSocket } from '/shared.js';
+import { RoomSocket, buildDrawingSvg } from '/shared.js';
 
 const params = new URLSearchParams(location.search);
 const roomId = params.get('room');
@@ -65,15 +65,22 @@ function upsert(item) {
     } else if (item.kind === 'text') {
       const box = document.createElement('div');
       box.className = 'obs-text';
-      box.textContent = item.text || '';
-      box.style.color = item.textColor || '#ffffff';
-      box.style.background = item.bgColor || 'transparent';
-      box.style.fontSize = `${item.fontSize || 42}px`;
       el.appendChild(box);
+    } else if (item.kind === 'drawing') {
+      el.appendChild(buildDrawingSvg(item));
     }
 
     root.appendChild(el);
     nodes.set(item.id, el);
+  }
+
+  if (item.kind === 'text') {
+    const box = el.querySelector('.obs-text');
+    box.textContent = item.text || '';
+    box.style.color = item.textColor || '#ffffff';
+    box.style.background = item.bgColor || 'transparent';
+    // Font size is in 1920-wide pixels; scale with the stage like the studio board
+    box.style.fontSize = `calc(var(--stage-w) * ${(item.fontSize || 42) / 1920})`;
   }
 
   el.style.left = `${item.x}%`;

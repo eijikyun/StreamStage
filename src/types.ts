@@ -48,7 +48,7 @@ export interface UserRoomSummary {
 
 export type Role = 'admin' | 'mod' | 'overlay';
 export type ModLevel = 'modbeginner' | 'modmedium' | 'modexpert';
-export type MediaKind = 'image' | 'video' | 'audio' | 'text';
+export type MediaKind = 'image' | 'video' | 'audio' | 'text' | 'drawing';
 
 export interface ModEntry {
   email: string;
@@ -96,6 +96,10 @@ export interface TrayItem {
   bgColor?: string;
   fontSize?: number;
   aspectRatio?: number;
+  // Drawings (pen on the board): points as x,y pairs 0..1000 inside the item box
+  points?: number[];
+  strokeColor?: string;
+  strokeWidth?: number; // % of the stage width
 }
 
 export interface StageItem extends TrayItem {

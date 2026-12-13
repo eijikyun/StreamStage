@@ -2,6 +2,8 @@
 
 StreamTray está diseñado con separación estricta por módulos para que **cualquier pieza pueda actualizarse, probarse o reemplazarse** (almacenamiento, autenticación, pagos, reglas de planes o interfaz) sin tocar el resto del sistema.
 
+> Antes de tocar acceso a salas, sesiones, subidas o cabeceras, lee **[SEGURIDAD.md](SEGURIDAD.md)**: reglas, defensas y errores que ya cometimos.
+
 ---
 
 ## 1. Mapa de módulos
