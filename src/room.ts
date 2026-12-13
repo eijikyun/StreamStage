@@ -67,6 +67,9 @@ const MAX_DRAWINGS_ON_STAGE = 60;
 const MAX_POINTS_PER_STROKE = 400;
 // Undo: items taken off the board can be put back for a while (only these, never an item sent by a client)
 const MAX_RECENTLY_REMOVED = 40;
+// Bump when the OBS overlay page learns to draw something new, so the studio can ask
+// the streamer to refresh the browser source cache (2 = drawings)
+const OVERLAY_VERSION = 2;
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
@@ -440,14 +443,18 @@ export class StreamRoom extends DurableObject<Env> {
     let admins = 0;
     let mods = 0;
     let overlays = 0;
+    let overlaysOutdated = 0;
     for (const ws of this.ctx.getWebSockets()) {
       const att = ws.deserializeAttachment() as WsAttachment | null;
       if (!att) continue;
       if (att.role === 'admin') admins++;
       else if (att.role === 'mod') mods++;
-      else if (att.role === 'overlay') overlays++;
+      else if (att.role === 'overlay') {
+        overlays++;
+        if ((att.overlayVersion ?? 0) < OVERLAY_VERSION) overlaysOutdated++;
+      }
     }
-    return { admins, mods, overlays };
+    return { admins, mods, overlays, overlaysOutdated };
   }
 
   private broadcast(payload: unknown, roles?: Role[], exclude?: WebSocket): void {
@@ -687,6 +694,7 @@ export class StreamRoom extends DurableObject<Env> {
         email: verifiedEmail || undefined,
         modLevel: modLevel ?? undefined,
         via: auth.via,
+        overlayVersion: role === 'overlay' ? Number(url.searchParams.get('v')) || 0 : undefined,
       };
 
       this.ctx.acceptWebSocket(server, [role, `via:${auth.via}`]);

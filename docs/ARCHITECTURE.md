@@ -90,6 +90,11 @@ flowchart LR
 - Se configuran **solo** con secretos de Cloudflare, nunca en el código (el repo es público):
   `npx wrangler secret put FOUNDER_EMAILS` y `npx wrangler secret put VIP_EMAILS` (correos separados por comas).
 
+### H. Versión del overlay de OBS
+- OBS guarda en caché la página del overlay y puede seguir con una copia vieja que no sabe pintar lo nuevo (por ejemplo, los dibujos).
+- El overlay se conecta con `v=N` y la sala lo compara con `OVERLAY_VERSION` (`src/room.ts`). Si es menor, el estudio muestra «OBS desactualizado» y explica cómo actualizar la caché.
+- **Cada vez que el overlay aprenda a pintar algo nuevo, sube `OVERLAY_VERSION` en `src/room.ts` y `extraParams.v` en `public/js/overlay.js`.**
+
 ### E. Actualizar diseño visual
 - Todos los tokens de color, tipografía y espaciado viven en las variables `:root` de `public/styles.css`.
 - La lógica de arrastre, escalado y rotación está encapsulada en la clase `InteractiveStage` dentro de `public/shared.js`, compartida entre `/studio` y `/mod`.

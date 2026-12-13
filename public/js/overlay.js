@@ -116,6 +116,8 @@ if (roomId && token) {
     roomId,
     token,
     name: 'OBS',
+    // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
+    extraParams: { v: 2 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':

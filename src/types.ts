@@ -120,6 +120,8 @@ export interface PresenceInfo {
   admins: number;
   mods: number;
   overlays: number;
+  // OBS overlays running a page older than OVERLAY_VERSION (they can't draw newer item kinds)
+  overlaysOutdated?: number;
 }
 
 export interface ScheduledAlert {
@@ -139,4 +141,5 @@ export interface WsAttachment {
   email?: string;
   modLevel?: ModLevel;
   via?: AuthVia;
+  overlayVersion?: number;
 }

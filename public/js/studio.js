@@ -302,6 +302,22 @@ function updatePresence(p) {
   els.obsStatus.className = 'status-inline' + (obsOnline ? ' online' : '');
   els.obsStatusText.textContent = obsOnline ? 'OBS conectado' : 'OBS desconectado';
 
+  // OBS keeps an old cached copy of the overlay: it would not show drawings
+  const outdated = (p.overlaysOutdated || 0) > 0;
+  if (outdated) {
+    els.obsStatus.className = 'status-inline warn';
+    els.obsStatusText.textContent = 'OBS desactualizado';
+    els.obsStatus.title =
+      'Tu OBS usa una versión antigua y no mostrará los dibujos. En OBS: propiedades de la fuente de navegador → «Actualizar la caché de la página actual».';
+    if (!updatePresence.warned) {
+      updatePresence.warned = true;
+      showToast('Tu OBS usa una versión antigua y no mostrará los dibujos. En OBS abre las propiedades de la fuente de navegador y pulsa «Actualizar la caché de la página actual».', 12000);
+    }
+  } else {
+    els.obsStatus.title = '';
+    updatePresence.warned = false;
+  }
+
   if (p.mods > 0) {
     els.modPresence.style.display = 'inline';
     els.modPresence.textContent = `${p.mods} ${p.mods === 1 ? 'mod conectado' : 'mods conectados'}`;

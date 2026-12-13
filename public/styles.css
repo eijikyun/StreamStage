@@ -1161,3 +1161,8 @@ button, input, select {
   cursor: default;
   background: transparent;
 }
+
+.stage-canvas.tool-eraser,
+.stage-canvas.tool-eraser .stage-item {
+  cursor: cell !important;
+}

@@ -351,7 +351,8 @@ export const RTC_CONFIG = {
  * Reconnecting WebSocket client for StreamStage rooms.
  */
 export class RoomSocket {
-  constructor({ roomId, token, name, email, onMessage, onStatus }) {
+  constructor({ roomId, token, name, email, onMessage, onStatus, extraParams }) {
+    this.extraParams = extraParams || {};
     this.roomId = roomId;
     this.token = token;
     this.name = name || '';
@@ -370,6 +371,7 @@ export class RoomSocket {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const qs = new URLSearchParams({ token: this.token, name: this.name });
     if (this.email) qs.set('email', this.email);
+    for (const [k, v] of Object.entries(this.extraParams)) qs.set(k, String(v));
     const url = `${proto}//${location.host}/ws/${encodeURIComponent(this.roomId)}?${qs}`;
 
     this.onStatus?.('connecting');
@@ -508,10 +510,11 @@ export class InteractiveStage {
       select: '<path d="M5 3l14 8-6 1.6L10 19z"/>',
       pen: '<path d="M4 20l4-1L19 8l-3-3L5 16z"/><path d="M14 7l3 3"/>',
       text: '<path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/>',
+      eraser: '<path d="M7 21h10"/><path d="M5.5 14.5l7-7a2 2 0 012.8 0l3.2 3.2a2 2 0 010 2.8L13 19H9.5z"/><path d="M9 11l5.5 5.5"/>',
     };
-    const labels = { select: 'Mover (V)', pen: 'Dibujar (B)', text: 'Escribir texto (T)' };
+    const labels = { select: 'Mover (V)', pen: 'Dibujar (B)', text: 'Escribir texto (T)', eraser: 'Borrar trazos (E)' };
     this.toolButtons = {};
-    for (const tool of ['select', 'pen', 'text']) {
+    for (const tool of ['select', 'pen', 'text', 'eraser']) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'board-tool';
@@ -602,6 +605,7 @@ export class InteractiveStage {
       if (key === 'v') this.setTool('select');
       else if (key === 'b' || key === 'p') this.setTool('pen');
       else if (key === 't') this.setTool('text');
+      else if (key === 'e') this.setTool('eraser');
       else if (key === 'escape') this.setTool('select');
     });
   }
@@ -705,6 +709,7 @@ export class InteractiveStage {
     }
     this.canvasEl.classList.toggle('tool-pen', tool === 'pen');
     this.canvasEl.classList.toggle('tool-text', tool === 'text');
+    this.canvasEl.classList.toggle('tool-eraser', tool === 'eraser');
     if (tool !== 'select') this.select(null);
   }
 
@@ -761,6 +766,68 @@ export class InteractiveStage {
       this.onDraw?.({ points: out, color: this.penColor, strokeWidth: this.penWidth, reqId: this.newReq() });
       // The real item arrives from the server in a moment; keep the preview until then
       setTimeout(() => svg.remove(), 700);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  }
+
+  // Eraser: removes whole pen strokes the pointer passes over (never images, videos or texts)
+  drawingHit(item, px, py) {
+    // Pointer in stage %, undo the item's rotation around its centre
+    const cx = item.x + item.width / 2;
+    const cy = item.y + item.height / 2;
+    const a = (-(item.rotation || 0) * Math.PI) / 180;
+    // Work in a square space (y scaled by 9/16) so rotation and distances are not skewed
+    const dx = px - cx;
+    const dy = (py - cy) * (9 / 16);
+    const lx = cx + dx * Math.cos(a) - dy * Math.sin(a);
+    const ly = cy + (dx * Math.sin(a) + dy * Math.cos(a)) * (16 / 9);
+    const pts = item.points || [];
+    const tol = (Number(item.strokeWidth) || 0.4) / 2 + 0.8;
+    let prev = null;
+    for (let i = 0; i + 1 < pts.length; i += 2) {
+      const x = item.x + (pts[i] / 1000) * item.width;
+      const y = (item.y + (pts[i + 1] / 1000) * item.height) * (9 / 16);
+      const q = [x, y];
+      if (prev) {
+        const [x1, y1] = prev;
+        const ex = x - x1;
+        const ey = y - y1;
+        const len = ex * ex + ey * ey || 1e-9;
+        const t = Math.max(0, Math.min(1, ((lx - x1) * ex + (ly * (9 / 16) - y1) * ey) / len));
+        if (Math.hypot(lx - (x1 + t * ex), ly * (9 / 16) - (y1 + t * ey)) <= tol) return true;
+      } else if (Math.hypot(lx - x, ly * (9 / 16) - y) <= tol) {
+        return true;
+      }
+      prev = q;
+    }
+    return false;
+  }
+
+  startErase(e) {
+    const erased = new Set();
+    const eraseAt = (ev) => {
+      const [px, py] = this.stagePoint(ev);
+      for (const item of this.items.values()) {
+        if (item.kind !== 'drawing' || erased.has(item.id)) continue;
+        if (this.drawingHit(item, px, py)) {
+          erased.add(item.id);
+          const node = this.nodes.get(item.id);
+          if (node) node.style.opacity = '0.25'; // instant feedback until the server confirms
+          this.removeWithHistory(item.id);
+        }
+      }
+    };
+    eraseAt(e);
+    const onMove = (ev) => {
+      const list = ev.getCoalescedEvents?.();
+      for (const c of list?.length ? list : [ev]) eraseAt(c);
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -939,6 +1006,8 @@ export class InteractiveStage {
         e.stopPropagation();
         if (this.tool === 'pen') {
           this.startStroke(e);
+        } else if (this.tool === 'eraser') {
+          this.startErase(e);
         } else if (this.tool === 'text') {
           const [x, y] = this.stagePoint(e);
           this.openTextInput(x, y, {
