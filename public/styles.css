@@ -383,6 +383,8 @@ button, input, select {
   border: 1.5px solid var(--border-strong);
   border-radius: 6px;
   overflow: visible;
+  /* Own stacking layer: items' z-index (it grows with "al frente") never covers the board tools */
+  isolation: isolate;
   user-select: none;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.05), 0 12px 32px rgba(17, 24, 39, 0.08);
   transition: border-color 0.15s, box-shadow 0.15s;
@@ -1152,4 +1154,10 @@ button, input, select {
 
 .board-text-input::placeholder {
   color: rgba(255, 255, 255, 0.55);
+}
+
+.board-tool:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
 }

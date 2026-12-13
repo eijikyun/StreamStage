@@ -149,7 +149,8 @@ const stage = new InteractiveStage({
   onUpdate: (id, patch, commit) => socket.send({ type: 'stage:update', id, patch, commit }),
   onRemove: (id) => socket.send({ type: 'stage:remove', id }),
   onSelect: (item) => renderSelectionBar(item),
-  onDropTrayItem: (trayId, x, y) => socket.send({ type: 'stage:spawn', trayId, x, y }),
+  onDropTrayItem: (trayId, x, y, reqId) => socket.send({ type: 'stage:spawn', trayId, x, y, reqId }),
+  onRestore: (id) => socket?.send({ type: 'stage:restore', id }),
   onDropLocalFile: async (file) => handleUpload(file, true),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
   onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
@@ -210,7 +211,7 @@ function renderSelectionBar(item) {
   const delBtn = document.createElement('button');
   delBtn.className = 'btn btn-danger-soft btn-sm';
   delBtn.textContent = 'Quitar';
-  delBtn.onclick = () => socket.send({ type: 'stage:remove', id: item.id });
+  delBtn.onclick = () => stage.removeWithHistory(item.id);
   els.selectionControls.append(delBtn);
 }
 
@@ -264,7 +265,7 @@ function renderTray() {
     sendBtn.textContent = '↗';
     sendBtn.onclick = (e) => {
       e.stopPropagation();
-      socket.send({ type: 'stage:spawn', trayId: item.id });
+      socket.send({ type: 'stage:spawn', trayId: item.id, reqId: stage.newReq() });
     };
     preview.appendChild(sendBtn);
 
@@ -438,6 +439,7 @@ if (await initAuth()) {
         case 'stage:added':
         case 'stage:updated':
           stage.upsertItem(msg.item);
+          if (msg.type === 'stage:added') stage.noteAdded(msg.item, msg.reqId);
           break;
         case 'stage:removed':
           stage.removeItem(msg.id);
@@ -528,7 +530,7 @@ window.addEventListener('keydown', (e) => {
   }
   if ((e.key === 'Delete' || e.key === 'Backspace') && stage.selectedId) {
     if (document.activeElement?.tagName === 'INPUT') return;
-    socket.send({ type: 'stage:remove', id: stage.selectedId });
+    stage.removeWithHistory(stage.selectedId);
   }
 });
 

@@ -65,6 +65,9 @@ const MAX_TEXTS_PER_CALLER = 30;
 const MAX_BOARD_ITEMS_PER_CALLER = 90; // per minute
 const MAX_DRAWINGS_ON_STAGE = 60;
 const MAX_POINTS_PER_STROKE = 400;
+// Undo: items taken off the board can be put back for a while (only these, never an item sent by a client)
+const MAX_RECENTLY_REMOVED = 40;
+const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
 type MediaRow = { key: string; size: number; created_at: number; src: 'sqlite' | 'r2' };
@@ -96,6 +99,7 @@ export class StreamRoom extends DurableObject<Env> {
   private disabled = false;
   private registryChecked = false;
   private limitsCache: { limits: PlanLimits; at: number } | null = null;
+  private recentlyRemoved = new Map<string, { item: StageItem; at: number }>();
   private rateHits: Map<string, number[]> = new Map();
 
   /** Sliding-window limiter kept in memory (one instance per room). Records the hit when allowed. */
@@ -109,6 +113,19 @@ export class StreamRoom extends DurableObject<Env> {
     if (lists.some(({ recent, max }) => recent.length >= max)) return false;
     for (const { recent } of lists) recent.push(now);
     return true;
+  }
+
+  private reqIdOf(msg: Record<string, unknown>): string | undefined {
+    return typeof msg.reqId === 'string' && /^[a-z0-9-]{1,40}$/i.test(msg.reqId) ? msg.reqId : undefined;
+  }
+
+  private rememberRemoved(item: StageItem): void {
+    this.recentlyRemoved.delete(item.id);
+    this.recentlyRemoved.set(item.id, { item, at: Date.now() });
+    while (this.recentlyRemoved.size > MAX_RECENTLY_REMOVED) {
+      const oldest = this.recentlyRemoved.keys().next().value as string;
+      this.recentlyRemoved.delete(oldest);
+    }
   }
 
   private callerKey(uid: string | null, role: Role): string {
@@ -1189,7 +1206,7 @@ export class StreamRoom extends DurableObject<Env> {
         this.stage.set(stageItem.id, stageItem);
         await this.persistState();
         await this.scheduleNextAlarm();
-        this.broadcast({ type: 'stage:added', item: stageItem });
+        this.broadcast({ type: 'stage:added', item: stageItem, reqId: this.reqIdOf(msg) });
         break;
       }
 
@@ -1254,7 +1271,7 @@ export class StreamRoom extends DurableObject<Env> {
         this.stage.set(item.id, item);
         await this.persistState();
         await this.scheduleNextAlarm();
-        this.broadcast({ type: 'stage:added', item });
+        this.broadcast({ type: 'stage:added', item, reqId: this.reqIdOf(msg) });
         break;
       }
 
@@ -1297,7 +1314,7 @@ export class StreamRoom extends DurableObject<Env> {
         this.stage.set(item.id, item);
         await this.persistState();
         await this.scheduleNextAlarm();
-        this.broadcast({ type: 'stage:added', item });
+        this.broadcast({ type: 'stage:added', item, reqId: this.reqIdOf(msg) });
         break;
       }
 
@@ -1346,10 +1363,37 @@ export class StreamRoom extends DurableObject<Env> {
       case 'stage:remove': {
         if (!canEditStage) return;
         const id = String(msg.id ?? '');
-        if (!this.stage.has(id)) return;
+        const removed = this.stage.get(id);
+        if (!removed) return;
         this.stage.delete(id);
+        this.rememberRemoved(removed);
         await this.persistState();
         this.broadcast({ type: 'stage:removed', id });
+        break;
+      }
+
+      case 'stage:restore': {
+        // Undo of a removal: only items this room took off the board recently
+        if (!canEditStage) return;
+        const id = String(msg.id ?? '');
+        const entry = this.recentlyRemoved.get(id);
+        if (!entry || this.stage.has(id) || Date.now() - entry.at > RECENTLY_REMOVED_MS) return;
+        if (entry.item.kind === 'drawing') {
+          let drawings = 0;
+          for (const it of this.stage.values()) if (it.kind === 'drawing') drawings++;
+          if (drawings >= MAX_DRAWINGS_ON_STAGE) return;
+        }
+        this.recentlyRemoved.delete(id);
+        const item = { ...entry.item };
+        this.topZ += 1;
+        item.zIndex = this.topZ;
+        if (item.expiresAt && item.expiresAt <= Date.now()) {
+          item.expiresAt = this.settings.defaultDurationSec > 0 ? Date.now() + this.settings.defaultDurationSec * 1000 : null;
+        }
+        this.stage.set(id, item);
+        await this.persistState();
+        await this.scheduleNextAlarm();
+        this.broadcast({ type: 'stage:added', item, reqId: this.reqIdOf(msg) });
         break;
       }
 

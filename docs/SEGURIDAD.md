@@ -79,6 +79,7 @@ Cuando el dueño cambia el nivel de un mod, la sala se lo comunica al instante (
 - El servidor rehace el dibujo a partir de números: descarta el trazo si algún punto no es numérico, recorta las coordenadas al tablero y limita cada trazo a 400 puntos. El color tiene que ser `#rrggbb` y el grosor está acotado.
 - Como máximo 90 trazos o textos por persona y minuto, y 60 dibujos a la vez en el directo.
 - El texto pasa por `sanitizePlainText` y se pinta con `textContent`.
+- **Deshacer un borrado** (`stage:restore`) solo devuelve elementos que la propia sala quitó en los últimos 15 minutos (máximo 40, en memoria). El cliente manda solo el id; nunca un elemento completo, que podría estar inventado.
 
 ### GIF por enlace (`src/security/gif-links.ts`)
 - Solo se aceptan Tenor, Giphy e Imgur. Los dominios se comprueban con expresiones ancladas, para que `media.giphy.com.evil.example` no cuele.

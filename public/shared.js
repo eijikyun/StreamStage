@@ -458,7 +458,7 @@ export function buildDrawingSvg(item) {
  * Interactive 16:9 Stage Controller (used by Studio and by Mod Panel when Mods Live is ON).
  */
 export class InteractiveStage {
-  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove, onDraw, onAddText }) {
+  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove, onDraw, onAddText, onRestore }) {
     this.canvasEl = canvasEl;
     this.canEdit = canEdit;
     this.onUpdate = onUpdate;
@@ -469,6 +469,12 @@ export class InteractiveStage {
     this.onCursorMove = onCursorMove;
     this.onDraw = onDraw;
     this.onAddText = onAddText;
+    this.onRestore = onRestore;
+    // Undo/redo of this user's own board actions
+    this.undoStack = [];
+    this.redoStack = [];
+    this.pendingReqs = new Set(); // requests whose new item should enter the history
+    this.localEditAt = new Map(); // id -> time of this user's last committed edit
     this.tool = 'select'; // select | pen | text
     this.penColor = '#ef4444';
     this.penWidth = 0.5; // % of the stage width
@@ -516,6 +522,26 @@ export class InteractiveStage {
       this.toolButtons[tool] = b;
       bar.appendChild(b);
     }
+    const sep0 = document.createElement('span');
+    sep0.className = 'board-tools-sep';
+    bar.appendChild(sep0);
+    const histIcons = {
+      undo: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/>',
+      redo: '<path d="M15 14l5-5-5-5"/><path d="M20 9H10a6 6 0 000 12h3"/>',
+    };
+    for (const [key, label] of [['undo', 'Deshacer (Ctrl+Z)'], ['redo', 'Rehacer (Ctrl+Y)']]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'board-tool';
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${histIcons[key]}</svg>`;
+      b.addEventListener('click', () => (key === 'undo' ? this.undo() : this.redo()));
+      this[`${key}Btn`] = b;
+      bar.appendChild(b);
+    }
+    this.syncHistoryButtons();
+
     const sep = document.createElement('span');
     sep.className = 'board-tools-sep';
     bar.appendChild(sep);
@@ -559,14 +585,117 @@ export class InteractiveStage {
     this.toolsBar.hidden = !this.canEdit;
 
     document.addEventListener('keydown', (e) => {
-      if (!this.canEdit || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (!this.canEdit) return;
       if (e.target.closest?.('input, textarea, select, [contenteditable="true"]')) return;
       const key = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey) {
+        if (key === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          this.undo();
+        } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          this.redo();
+        }
+        return;
+      }
+      if (e.altKey) return;
       if (key === 'v') this.setTool('select');
       else if (key === 'b' || key === 'p') this.setTool('pen');
       else if (key === 't') this.setTool('text');
       else if (key === 'escape') this.setTool('select');
     });
+  }
+
+  // ---------- Undo / redo ----------
+  newReq() {
+    const id = `r-${Math.random().toString(36).slice(2, 12)}`;
+    this.pendingReqs.add(id);
+    return id;
+  }
+
+  // Called for every stage:added; records the items this user created
+  noteAdded(item, reqId) {
+    if (!reqId || !this.pendingReqs.has(reqId)) return;
+    this.pendingReqs.delete(reqId);
+    this.record({ t: 'add', id: item.id });
+  }
+
+  record(entry) {
+    this.undoStack.push(entry);
+    if (this.undoStack.length > 50) this.undoStack.shift();
+    this.redoStack = [];
+    this.syncHistoryButtons();
+  }
+
+  snapshot(item) {
+    return { x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation || 0 };
+  }
+
+  recordUpdate(id, before) {
+    this.localEditAt.set(id, performance.now());
+    const item = this.items.get(id);
+    if (!item) return;
+    const after = this.snapshot(item);
+    if (Object.keys(after).every((k) => after[k] === before[k])) return;
+    this.record({ t: 'update', id, before, after });
+  }
+
+  removeWithHistory(id) {
+    if (!this.items.has(id)) return;
+    this.record({ t: 'remove', id });
+    this.onRemove?.(id);
+  }
+
+  applyPatch(id, patch) {
+    const item = this.items.get(id);
+    if (!item) return false;
+    Object.assign(item, patch);
+    this.renderItem(item);
+    this.localEditAt.set(id, performance.now());
+    this.onUpdate?.(id, patch, true);
+    return true;
+  }
+
+  // Runs one history step; returns false if the item is gone (then the step is skipped)
+  runStep(entry, direction) {
+    const undo = direction === 'undo';
+    if (entry.t === 'update') return this.applyPatch(entry.id, undo ? entry.before : entry.after);
+    const shouldExist = entry.t === 'add' ? !undo : undo;
+    if (shouldExist) {
+      if (this.items.has(entry.id)) return false;
+      this.onRestore?.(entry.id);
+    } else {
+      if (!this.items.has(entry.id)) return false;
+      this.onRemove?.(entry.id);
+    }
+    return true;
+  }
+
+  undo() {
+    while (this.undoStack.length) {
+      const entry = this.undoStack.pop();
+      if (this.runStep(entry, 'undo')) {
+        this.redoStack.push(entry);
+        break;
+      }
+    }
+    this.syncHistoryButtons();
+  }
+
+  redo() {
+    while (this.redoStack.length) {
+      const entry = this.redoStack.pop();
+      if (this.runStep(entry, 'redo')) {
+        this.undoStack.push(entry);
+        break;
+      }
+    }
+    this.syncHistoryButtons();
+  }
+
+  syncHistoryButtons() {
+    if (this.undoBtn) this.undoBtn.disabled = this.undoStack.length === 0;
+    if (this.redoBtn) this.redoBtn.disabled = this.redoStack.length === 0;
   }
 
   setTool(tool) {
@@ -629,7 +758,7 @@ export class InteractiveStage {
         for (let i = 0; i < pts.length; i += 2 * step) out.push(pts[i], pts[i + 1]);
         out.push(pts[pts.length - 2], pts[pts.length - 1]);
       }
-      this.onDraw?.({ points: out, color: this.penColor, strokeWidth: this.penWidth });
+      this.onDraw?.({ points: out, color: this.penColor, strokeWidth: this.penWidth, reqId: this.newReq() });
       // The real item arrives from the server in a moment; keep the preview until then
       setTimeout(() => svg.remove(), 700);
     };
@@ -744,8 +873,10 @@ export class InteractiveStage {
   }
 
   upsertItem(item) {
-    // Never let a delayed server echo overwrite coordinates while the user is actively dragging/resizing!
-    if (this.draggingId === item.id) {
+    // Never let a delayed server echo overwrite coordinates while the user is dragging/resizing,
+    // nor right after (the echo of the "bring to front" sent on pointerdown carries the old position)
+    const justEdited = performance.now() - (this.localEditAt.get(item.id) ?? -1e9) < 1500;
+    if (this.draggingId === item.id || justEdited) {
       const existing = this.items.get(item.id);
       if (existing) {
         existing.zIndex = item.zIndex;
@@ -811,7 +942,7 @@ export class InteractiveStage {
         } else if (this.tool === 'text') {
           const [x, y] = this.stagePoint(e);
           this.openTextInput(x, y, {
-            onDone: (text) => this.onAddText?.({ text, x, y: y + 2, color: this.penColor, fontSize: 56 }),
+            onDone: (text) => this.onAddText?.({ text, x, y: y + 2, color: this.penColor, fontSize: 56, reqId: this.newReq() }),
           });
         }
       },
@@ -851,7 +982,7 @@ export class InteractiveStage {
 
       const trayId = e.dataTransfer?.getData('text/x-streamstage-tray');
       if (trayId) {
-        this.onDropTrayItem?.(trayId, xPct, yPct);
+        this.onDropTrayItem?.(trayId, xPct, yPct, this.newReq());
         return;
       }
 
@@ -916,6 +1047,7 @@ export class InteractiveStage {
               const fs = current.fontSize || 56;
               const width = Math.max(6, Math.min(75, ((Math.min(longest, 28) * fs * 0.68 + 96) / 1920) * 100));
               const patch = { text, width };
+              this.record({ t: 'update', id: item.id, before: { text: current.text, width: current.width }, after: patch });
               Object.assign(current, patch);
               this.renderItem(current);
               this.onUpdate?.(item.id, patch, true);
@@ -971,7 +1103,7 @@ export class InteractiveStage {
     del.textContent = '×';
     del.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
-      this.onRemove?.(id);
+      this.removeWithHistory(id);
     });
 
     const resize = document.createElement('div');
@@ -1016,6 +1148,7 @@ export class InteractiveStage {
       const startY = e.clientY;
       const origX = item.x;
       const origY = item.y;
+      const before = this.snapshot(item);
 
       const onMove = (ev) => {
         const dxPct = ((ev.clientX - startX) / rect.width) * 100;
@@ -1034,6 +1167,7 @@ export class InteractiveStage {
         try { node.releasePointerCapture(ev.pointerId); } catch {}
         this.draggingId = null;
         this.onUpdate?.(id, { x: item.x, y: item.y }, true);
+        this.recordUpdate(id, before);
       };
 
       window.addEventListener('pointermove', onMove);
@@ -1056,6 +1190,7 @@ export class InteractiveStage {
       const startY = e.clientY;
       const origW = item.width;
       const origH = item.height;
+      const before = this.snapshot(item);
       const ratio = origW / Math.max(1, origH);
 
       const onMove = (ev) => {
@@ -1079,6 +1214,7 @@ export class InteractiveStage {
         window.removeEventListener('pointercancel', onUp);
         this.draggingId = null;
         this.onUpdate?.(id, { width: item.width, height: item.height }, true);
+        this.recordUpdate(id, before);
       };
 
       window.addEventListener('pointermove', onMove);
@@ -1096,6 +1232,7 @@ export class InteractiveStage {
       if (!item || !node) return;
 
       this.draggingId = id;
+      const before = this.snapshot(item);
       const box = node.getBoundingClientRect();
       const cx = box.left + box.width / 2;
       const cy = box.top + box.height / 2;
@@ -1113,6 +1250,7 @@ export class InteractiveStage {
         window.removeEventListener('pointercancel', onUp);
         this.draggingId = null;
         this.onUpdate?.(id, { rotation: item.rotation }, true);
+        this.recordUpdate(id, before);
       };
 
       window.addEventListener('pointermove', onMove);

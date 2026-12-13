@@ -139,7 +139,8 @@ const stage = new InteractiveStage({
   canEdit: false,
   onUpdate: (id, patch, commit) => socket?.send({ type: 'stage:update', id, patch, commit }),
   onRemove: (id) => socket?.send({ type: 'stage:remove', id }),
-  onDropTrayItem: (trayId, x, y) => socket?.send({ type: 'stage:spawn', trayId, x, y }),
+  onDropTrayItem: (trayId, x, y, reqId) => socket?.send({ type: 'stage:spawn', trayId, x, y, reqId }),
+  onRestore: (id) => socket?.send({ type: 'stage:restore', id }),
   onDropLocalFile: (file) => handleUpload(file),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
   onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
@@ -225,7 +226,7 @@ function renderTray() {
       sendBtn.className = 'tray-quick-send';
       sendBtn.title = 'Colocar en margen fuera de cámara';
       sendBtn.textContent = '↗';
-      sendBtn.onclick = () => socket?.send({ type: 'stage:spawn', trayId: item.id });
+      sendBtn.onclick = () => socket?.send({ type: 'stage:spawn', trayId: item.id, reqId: stage.newReq() });
       preview.appendChild(sendBtn);
     }
 
@@ -399,6 +400,7 @@ function startModSession(token) {
         case 'stage:added':
         case 'stage:updated':
           stage.upsertItem(msg.item);
+          if (msg.type === 'stage:added') stage.noteAdded(msg.item, msg.reqId);
           break;
         case 'stage:removed':
           stage.removeItem(msg.id);
