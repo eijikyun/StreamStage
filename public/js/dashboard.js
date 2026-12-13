@@ -9,6 +9,8 @@ const els = {
   userNameBtn: document.getElementById('userNameBtn'),
   logoutBtn: document.getElementById('logoutBtn'),
   trialBanner: document.getElementById('trialBanner'),
+  buyMonthlyBtn: document.getElementById('buyMonthlyBtn'),
+  buyYearlyBtn: document.getElementById('buyYearlyBtn'),
   startTrialBtn: document.getElementById('startTrialBtn'),
   quotaText: document.getElementById('quotaText'),
   createForm: document.getElementById('createForm'),
@@ -20,6 +22,53 @@ const els = {
   modRoomsCount: document.getElementById('modRoomsCount'),
 };
 
+let currentUser = null;
+let billingConfig = null;
+
+async function initPaddleBilling() {
+  try {
+    const res = await fetch('/api/billing/config');
+    billingConfig = await res.json();
+    if (billingConfig.enabled && window.Paddle) {
+      if (billingConfig.environment === 'sandbox') {
+        window.Paddle.Environment.set('sandbox');
+      }
+      window.Paddle.Initialize({
+        token: billingConfig.clientToken,
+        eventCallback: (ev) => {
+          if (ev.name === 'checkout.completed') {
+            showToast('¡Pago recibido! Activando tu plan Pro...', 4000);
+            setTimeout(loadDashboard, 2500);
+          }
+        },
+      });
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function openPaddleCheckout(cycle) {
+  if (!billingConfig?.enabled || !window.Paddle) {
+    showToast('Los pagos directos se habilitarán muy pronto.', 4000);
+    return;
+  }
+  const priceId = cycle === 'yearly' ? billingConfig.priceYearly : billingConfig.priceMonthly;
+  window.Paddle.Checkout.open({
+    items: [{ priceId, quantity: 1 }],
+    customer: currentUser?.email ? { email: currentUser.email } : undefined,
+    customData: currentUser?.id ? { user_id: currentUser.id } : undefined,
+    settings: {
+      displayMode: 'overlay',
+      theme: document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light',
+      locale: 'es',
+    },
+  });
+}
+
+els.buyMonthlyBtn?.addEventListener('click', () => openPaddleCheckout('monthly'));
+els.buyYearlyBtn?.addEventListener('click', () => openPaddleCheckout('yearly'));
+
 async function loadDashboard() {
   const res = await fetch('/api/auth/me');
   const data = await res.json();
@@ -29,6 +78,7 @@ async function loadDashboard() {
   }
 
   const { user, limits, rooms } = data;
+  currentUser = user;
   els.userName.textContent = user.name;
   els.userNameBtn.onclick = () =>
     promptRenameUser(els.userName.textContent, (nextName) => {
@@ -195,7 +245,17 @@ els.logoutBtn.addEventListener('click', async () => {
   location.href = '/';
 });
 
-loadDashboard();
+Promise.all([initPaddleBilling(), loadDashboard()]).then(() => {
+  const autoCheckout = new URLSearchParams(location.search).get('checkout');
+  if (
+    (autoCheckout === 'monthly' || autoCheckout === 'yearly') &&
+    currentUser &&
+    currentUser.plan !== 'pro' &&
+    currentUser.plan !== 'founder'
+  ) {
+    openPaddleCheckout(autoCheckout);
+  }
+});
 // Back on the tab: refresh, so a level change or a new room from a streamer shows up
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') loadDashboard();

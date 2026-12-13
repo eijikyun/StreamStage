@@ -6,6 +6,7 @@
     <title>Mis salas | StreamTray</title>
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="https://cdn.paddle.com/paddle/v2/paddle.js" defer></script>
     <style>
       .dash-main {
         max-width: 820px;
@@ -99,8 +100,9 @@
           </div>
         </div>
         <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <a class="btn btn-primary" href="/api/billing/checkout?cycle=monthly">Suscribirme ($6/mes)</a>
-          <button id="startTrialBtn" class="btn" type="button">Probar 7 días gratis</button>
+          <button id="buyMonthlyBtn" class="btn btn-primary" type="button">Suscribirme ($6/mes)</button>
+          <button id="buyYearlyBtn" class="btn" type="button">Anual ($59/año)</button>
+          <button id="startTrialBtn" class="btn btn-ghost" type="button">Probar 7 días gratis</button>
         </div>
       </div>
 

@@ -13,6 +13,11 @@ export interface Env {
   CHECKOUT_URL_MONTHLY?: string;
   CHECKOUT_URL_YEARLY?: string;
   BILLING_WEBHOOK_SECRET?: string;
+  PADDLE_CLIENT_TOKEN?: string;
+  PADDLE_PRICE_MONTHLY?: string;
+  PADDLE_PRICE_YEARLY?: string;
+  PADDLE_WEBHOOK_SECRET?: string;
+  PADDLE_ENV?: string;
   VIP_EMAILS?: string;
   FOUNDER_EMAILS?: string;
 }
