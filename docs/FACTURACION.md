@@ -60,7 +60,23 @@ Con `FREE_PLAN_OPEN = false` en `src/config/plans.ts`, `signupPlan()` asigna `no
 
 ---
 
-## 6. Pendiente fuera del código
+## 6. Cuentas fundador y VIP: tienen prioridad sobre los pagos
+
+Las cuentas de `FOUNDER_EMAILS` y `VIP_EMAILS` no dependen de Paddle y **nada del cobro puede quitarles el plan**:
+
+- Su plan se calcula por el correo **cada vez que se leen sus datos** (`normalizeUser` en `src/account-registry.ts` → `resolveDesignatedPlan`). El plan guardado en la base de datos se ignora para ellas.
+- Por eso un webhook de Paddle (pago, cancelación, reembolso) o el fin de una prueba puede escribir otro plan en su fila sin efecto: siguen siendo `founder` o `pro`.
+- El panel no les muestra el botón de suscribirse ni abre el pago automático (`dashboard.js` solo lo hace si el plan no es `pro` ni `founder`).
+- Si una de estas personas llegara a pagar por error, el plan no cambia, pero el cobro sí se hace: habría que reembolsarlo desde Paddle.
+
+**Al tocar los pagos, no rompas esto:**
+- Toda lectura del plan tiene que pasar por `normalizeUser`. No leas `row.plan` directamente para dar o quitar acceso.
+- No añadas caminos que quiten a alguien de la lista de VIP o fundador: esa lista solo cambia con `npx wrangler secret put`.
+- Prueba cualquier cambio del webhook también con una cuenta VIP: tras «cancelado» o «reembolsado» debe seguir con acceso completo.
+
+---
+
+## 7. Pendiente fuera del código
 
 - Completar la verificación de identidad y método de cobro en Paddle (`Verify your account`).
 - Aprobar el dominio `app.streamtray.workers.dev` (o el dominio propio definitivo) en Paddle con las páginas públicas `/#planes`, `/terminos`, `/privacidad` y `/reembolsos`.
