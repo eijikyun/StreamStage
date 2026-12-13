@@ -1,3 +1,4 @@
+import { signupPlan, type PlanId } from '../config/plans';
 import { getSessionUserId } from '../security/session';
 import { constantTimeEqual, securityHeaders } from '../security/validation';
 import type { Env } from '../types';
@@ -96,11 +97,18 @@ export async function handleBillingRequest(request: Request, env: Env): Promise<
     }
 
     const payload = JSON.parse(rawBody) as {
+      event_id?: string;
       event_type?: string;
+      occurred_at?: string;
       data?: {
+        id?: string;
         customer_id?: string;
         status?: string;
         custom_data?: { user_id?: string };
+        management_urls?: {
+          update_payment_method?: string;
+          cancel?: string;
+        };
       };
     };
 
@@ -108,32 +116,59 @@ export async function handleBillingRequest(request: Request, env: Env): Promise<
     const userId = payload.data?.custom_data?.user_id;
     const customerId = payload.data?.customer_id;
 
-    if (!userId) {
+    // Only subscription lifecycle events change plan state (prevents one-off or refunded transactions from granting permanent Pro).
+    const SUBSCRIPTION_EVENTS = new Set([
+      'subscription.created',
+      'subscription.activated',
+      'subscription.updated',
+      'subscription.resumed',
+      'subscription.paused',
+      'subscription.past_due',
+      'subscription.canceled',
+    ]);
+
+    if (!userId || !SUBSCRIPTION_EVENTS.has(eventType)) {
       return Response.json({ ok: true, ignored: true }, { headers: securityHeaders() });
     }
 
-    const reg = getRegistryStub(env);
-
-    if (
-      eventType === 'subscription.created' ||
-      eventType === 'subscription.activated' ||
-      eventType === 'subscription.updated' ||
-      eventType === 'transaction.completed'
+    const status = (payload.data?.status || '').toLowerCase();
+    let nextPlan: PlanId | null = null;
+    if (status === 'active' || status === 'trialing') {
+      nextPlan = 'pro';
+    } else if (
+      status === 'paused' ||
+      status === 'past_due' ||
+      status === 'canceled' ||
+      eventType === 'subscription.paused' ||
+      eventType === 'subscription.past_due' ||
+      eventType === 'subscription.canceled'
     ) {
-      const status = payload.data?.status || 'active';
-      const nextPlan = status === 'canceled' || status === 'past_due' ? 'free' : 'pro';
-      await reg.fetch(`https://registry/users/${encodeURIComponent(userId)}/plan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: nextPlan, billingCustomerId: customerId }),
-      });
-    } else if (eventType === 'subscription.canceled' || eventType === 'subscription.past_due') {
-      await reg.fetch(`https://registry/users/${encodeURIComponent(userId)}/plan`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ plan: 'free', billingCustomerId: customerId }),
-      });
+      // Respect FREE_PLAN_OPEN: if free plan is closed, canceled Pro accounts return to 'none'
+      nextPlan = signupPlan();
     }
+
+    if (!nextPlan) {
+      return Response.json({ ok: true, ignored: true }, { headers: securityHeaders() });
+    }
+
+    const parsedOccurredAt = payload.occurred_at ? Date.parse(payload.occurred_at) : NaN;
+    const occurredAt = Number.isFinite(parsedOccurredAt) ? parsedOccurredAt : Date.now();
+
+    const reg = getRegistryStub(env);
+    await reg.fetch(`https://registry/users/${encodeURIComponent(userId)}/plan`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        plan: nextPlan,
+        billingCustomerId: customerId,
+        eventId: payload.event_id,
+        occurredAt,
+        subscriptionId: payload.data?.id,
+        subscriptionStatus: status || eventType,
+        manageUrl: payload.data?.management_urls?.update_payment_method ?? null,
+        cancelUrl: payload.data?.management_urls?.cancel ?? null,
+      }),
+    });
 
     return Response.json({ ok: true }, { headers: securityHeaders() });
   }

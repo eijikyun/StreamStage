@@ -4,6 +4,7 @@ initThemeToggle(document.getElementById('themeToggleBtn'));
 
 const els = {
   planLabel: document.getElementById('planLabel'),
+  manageSubBtn: document.getElementById('manageSubBtn'),
   userAvatar: document.getElementById('userAvatar'),
   userName: document.getElementById('userName'),
   userNameBtn: document.getElementById('userNameBtn'),
@@ -99,6 +100,15 @@ async function loadDashboard() {
 
   const hasFullAccess = user.plan === 'pro' || user.plan === 'founder';
   els.trialBanner.style.display = !hasFullAccess ? 'flex' : 'none';
+  const manageUrl = user.billingManageUrl || user.billingCancelUrl;
+  if (els.manageSubBtn) {
+    if (user.plan === 'pro' && manageUrl) {
+      els.manageSubBtn.href = manageUrl;
+      els.manageSubBtn.style.display = 'inline-flex';
+    } else {
+      els.manageSubBtn.style.display = 'none';
+    }
+  }
   els.startTrialBtn.style.display = user.plan === 'free' && !user.trialUsed ? 'inline-flex' : 'none';
   const noPlan = user.plan === 'none';
   els.quotaText.textContent = noPlan

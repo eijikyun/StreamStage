@@ -18,12 +18,13 @@ function pageCsp(url: URL): string {
   const wsOrigin = `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}`;
   return [
     "default-src 'self'",
-    "script-src 'self'",
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "script-src 'self' https://cdn.paddle.com https://sandbox-cdn.paddle.com",
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.paddle.com https://sandbox-cdn.paddle.com",
     "font-src 'self' https://fonts.gstatic.com",
-    `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES}`,
+    `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES} https://*.paddle.com`,
     "media-src 'self' blob:",
-    `connect-src 'self' ${wsOrigin}`,
+    `connect-src 'self' ${wsOrigin} https://*.paddle.com`,
+    "frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com https://checkout.paddle.com https://sandbox-checkout.paddle.com",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
@@ -99,7 +100,8 @@ export default {
       pathname === '/mod' ||
       pathname === '/overlay' ||
       pathname === '/privacidad' ||
-      pathname === '/terminos'
+      pathname === '/terminos' ||
+      pathname === '/reembolsos'
     ) {
       const rewritten = new URL(request.url);
       rewritten.pathname = `${pathname}.html`;

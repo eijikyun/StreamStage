@@ -65,16 +65,51 @@ export class AccountRegistry extends DurableObject<Env> {
         PRIMARY KEY (room_id, email)
       );
       CREATE INDEX IF NOT EXISTS idx_room_mods_email ON room_mods(email);
+
+      -- Processed billing webhook ids for strict idempotency
+      CREATE TABLE IF NOT EXISTS billing_events (
+        event_id TEXT PRIMARY KEY,
+        received_at INTEGER NOT NULL
+      );
+
+      -- Latest subscription state and Paddle management links per user
+      CREATE TABLE IF NOT EXISTS billing_subscriptions (
+        user_id TEXT PRIMARY KEY,
+        subscription_id TEXT,
+        status TEXT,
+        occurred_at INTEGER NOT NULL DEFAULT 0,
+        manage_url TEXT,
+        cancel_url TEXT
+      );
     `);
+  }
+
+  private sanitizePaddleUrl(raw?: string | null): string | null {
+    if (!raw || typeof raw !== 'string') return null;
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'https:') return null;
+      if (!u.hostname.endsWith('.paddle.com') && u.hostname !== 'paddle.com') return null;
+      return u.toString();
+    } catch {
+      return null;
+    }
   }
 
   private normalizeUser(row: UserRow): UserProfile {
     const designated = resolveDesignatedPlan(row.email, this.env.FOUNDER_EMAILS, this.env.VIP_EMAILS);
     let plan: PlanId = designated ?? ((row.plan as PlanId) || 'free');
     if (!designated && plan === 'trial' && row.trial_ends_at && row.trial_ends_at <= Date.now()) {
-      plan = 'free';
-      this.ctx.storage.sql.exec("UPDATE users SET plan = 'free' WHERE id = ?", row.id);
+      plan = signupPlan();
+      this.ctx.storage.sql.exec('UPDATE users SET plan = ? WHERE id = ?', plan, row.id);
     }
+    const subRows = this.ctx.storage.sql
+      .exec<{ manage_url: string | null; cancel_url: string | null }>(
+        'SELECT manage_url, cancel_url FROM billing_subscriptions WHERE user_id = ?',
+        row.id
+      )
+      .toArray();
+    const sub = subRows[0];
     return {
       id: row.id,
       googleId: row.google_id,
@@ -84,6 +119,8 @@ export class AccountRegistry extends DurableObject<Env> {
       plan,
       trialEndsAt: row.trial_ends_at,
       trialUsed: Boolean(row.trial_used),
+      billingManageUrl: sub?.manage_url ?? null,
+      billingCancelUrl: sub?.cancel_url ?? null,
       createdAt: row.created_at,
     };
   }
@@ -241,23 +278,92 @@ export class AccountRegistry extends DurableObject<Env> {
       });
     }
 
-    // Update user plan from verified billing webhook (free <-> pro)
+    // Update user plan from verified billing webhook (with idempotency + event ordering)
     const planMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/plan$/i);
     if (planMatch && request.method === 'POST') {
       const userId = planMatch[1];
       const body = (await request.json().catch(() => ({}))) as {
         plan?: PlanId;
         billingCustomerId?: string;
+        eventId?: string;
+        occurredAt?: number;
+        subscriptionId?: string;
+        subscriptionStatus?: string;
+        manageUrl?: string | null;
+        cancelUrl?: string | null;
       };
-      if (body.plan !== 'free' && body.plan !== 'pro') {
+      if (body.plan !== 'none' && body.plan !== 'free' && body.plan !== 'pro') {
         return Response.json({ error: 'Invalid plan' }, { status: 400 });
       }
+
+      const now = Date.now();
+      const eventId = typeof body.eventId === 'string' && body.eventId.trim() ? body.eventId.trim().slice(0, 128) : null;
+      const occurredAt = Number.isFinite(body.occurredAt) ? Number(body.occurredAt) : now;
+
+      if (eventId) {
+        const seen = this.ctx.storage.sql
+          .exec<{ event_id: string }>('SELECT event_id FROM billing_events WHERE event_id = ?', eventId)
+          .toArray();
+        if (seen.length > 0) {
+          return Response.json({ ok: true, duplicate: true });
+        }
+      }
+
+      const existingSub = this.ctx.storage.sql
+        .exec<{ occurred_at: number; manage_url: string | null; cancel_url: string | null }>(
+          'SELECT occurred_at, manage_url, cancel_url FROM billing_subscriptions WHERE user_id = ?',
+          userId
+        )
+        .toArray();
+
+      if (existingSub.length > 0 && occurredAt < existingSub[0].occurred_at) {
+        if (eventId) {
+          this.ctx.storage.sql.exec(
+            'INSERT OR IGNORE INTO billing_events (event_id, received_at) VALUES (?, ?)',
+            eventId,
+            now
+          );
+        }
+        return Response.json({ ok: true, stale: true });
+      }
+
+      const manageUrl = this.sanitizePaddleUrl(body.manageUrl) ?? existingSub[0]?.manage_url ?? null;
+      const cancelUrl = this.sanitizePaddleUrl(body.cancelUrl) ?? existingSub[0]?.cancel_url ?? null;
+
       this.ctx.storage.sql.exec(
         'UPDATE users SET plan = ?, billing_customer_id = COALESCE(?, billing_customer_id) WHERE id = ?',
         body.plan,
         body.billingCustomerId ?? null,
         userId
       );
+
+      this.ctx.storage.sql.exec(
+        `INSERT INTO billing_subscriptions (user_id, subscription_id, status, occurred_at, manage_url, cancel_url)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           subscription_id = COALESCE(excluded.subscription_id, billing_subscriptions.subscription_id),
+           status = COALESCE(excluded.status, billing_subscriptions.status),
+           occurred_at = excluded.occurred_at,
+           manage_url = excluded.manage_url,
+           cancel_url = excluded.cancel_url`,
+        userId,
+        body.subscriptionId ?? null,
+        body.subscriptionStatus ?? null,
+        occurredAt,
+        manageUrl,
+        cancelUrl
+      );
+
+      if (eventId) {
+        this.ctx.storage.sql.exec(
+          'INSERT OR IGNORE INTO billing_events (event_id, received_at) VALUES (?, ?)',
+          eventId,
+          now
+        );
+        // Keep the idempotency log bounded (90 days)
+        this.ctx.storage.sql.exec('DELETE FROM billing_events WHERE received_at < ?', now - 90 * 24 * 60 * 60 * 1000);
+      }
+
       return Response.json({ ok: true });
     }
 

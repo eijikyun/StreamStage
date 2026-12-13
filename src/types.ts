@@ -34,6 +34,8 @@ export interface UserProfile {
   plan: PlanId;
   trialEndsAt: number | null;
   trialUsed: boolean;
+  billingManageUrl?: string | null;
+  billingCancelUrl?: string | null;
   createdAt: number;
 }
 
