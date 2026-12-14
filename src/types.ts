@@ -48,7 +48,7 @@ export interface UserRoomSummary {
 
 export type Role = 'admin' | 'mod' | 'overlay';
 export type ModLevel = 'modbeginner' | 'modmedium' | 'modexpert';
-export type MediaKind = 'image' | 'video' | 'audio' | 'text' | 'drawing';
+export type MediaKind = 'image' | 'video' | 'audio' | 'text' | 'drawing' | 'youtube';
 
 export interface ModEntry {
   email: string;
@@ -100,6 +100,9 @@ export interface TrayItem {
   points?: number[];
   strokeColor?: string;
   strokeWidth?: number; // % of the stage width
+  // YouTube by link (played by YouTube's embedded player in OBS, nothing stored)
+  videoId?: string;
+  startSec?: number;
 }
 
 export interface StageItem extends TrayItem {
@@ -114,6 +117,10 @@ export interface StageItem extends TrayItem {
   muted: boolean;
   loop: boolean;
   expiresAt?: number | null;
+  // YouTube playback: position = playOffset + (playing ? seconds since playStartedAt : 0)
+  playing?: boolean;
+  playOffset?: number;
+  playStartedAt?: number;
 }
 
 export interface PresenceInfo {

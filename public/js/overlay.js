@@ -68,6 +68,8 @@ function upsert(item) {
       el.appendChild(box);
     } else if (item.kind === 'drawing') {
       el.appendChild(buildDrawingSvg(item));
+    } else if (item.kind === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
+      el.appendChild(buildYouTubeFrame(item));
     }
 
     root.appendChild(el);
@@ -91,10 +93,79 @@ function upsert(item) {
   el.style.opacity = String(item.opacity ?? 1);
   el.style.transform = `rotate(${item.rotation || 0}deg)`;
 
+  if (item.kind === 'youtube') applyYouTube(el, item);
+
   const media = el.querySelector('video, audio');
   if (media) {
     media.muted = Boolean(item.muted);
     media.volume = item.volume ?? 0.8;
+  }
+}
+
+// ---------- YouTube (YouTube's own embedded player; controlled with postMessage) ----------
+function ytPosition(item) {
+  const elapsed = item.playing ? Math.max(0, (Date.now() - (item.playStartedAt || Date.now())) / 1000) : 0;
+  return (item.playOffset || 0) + elapsed;
+}
+
+function buildYouTubeFrame(item) {
+  const frame = document.createElement('iframe');
+  const params = new URLSearchParams({
+    enablejsapi: '1',
+    autoplay: '1',
+    controls: '0',
+    playsinline: '1',
+    rel: '0',
+    iv_load_policy: '3',
+    disablekb: '1',
+    start: String(Math.floor(ytPosition(item))),
+    origin: location.origin,
+  });
+  frame.src = `https://www.youtube-nocookie.com/embed/${item.videoId}?${params}`;
+  frame.allow = 'autoplay; encrypted-media';
+  // YouTube refuses embeds without a referrer (the site sends no-referrer by default)
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.className = 'yt-frame';
+  frame.addEventListener('load', () => {
+    // Re-apply the current state once the player is ready
+    const el = frame.parentElement;
+    if (!el) return;
+    // (commands sent before the player is ready are lost, so send them again)
+    for (const delay of [800, 2000, 4000]) {
+      setTimeout(() => {
+        if (!el.isConnected) return;
+        el.dataset.ytSound = '';
+        if (delay === 800) {
+          el.dataset.ytState = '';
+        } else {
+          ytCommand(frame, el._item?.playing ? 'playVideo' : 'pauseVideo'); // no seek: avoids jumps
+        }
+        applyYouTube(el, el._item);
+      }, delay);
+    }
+  });
+  return frame;
+}
+
+function ytCommand(frame, func, args = []) {
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube-nocookie.com');
+}
+
+function applyYouTube(el, item) {
+  el._item = item;
+  const frame = el.querySelector('iframe');
+  if (!frame) return;
+  const playKey = `${item.playing}|${item.playOffset}|${item.playStartedAt}`;
+  if (el.dataset.ytState !== playKey) {
+    el.dataset.ytState = playKey;
+    ytCommand(frame, 'seekTo', [ytPosition(item), true]);
+    ytCommand(frame, item.playing ? 'playVideo' : 'pauseVideo');
+  }
+  const soundKey = `${Boolean(item.muted)}|${item.volume ?? 0.8}`;
+  if (el.dataset.ytSound !== soundKey) {
+    el.dataset.ytSound = soundKey;
+    ytCommand(frame, item.muted ? 'mute' : 'unMute');
+    ytCommand(frame, 'setVolume', [Math.round((item.volume ?? 0.8) * 100)]);
   }
 }
 
@@ -117,7 +188,7 @@ if (roomId && token) {
     token,
     name: 'OBS',
     // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
-    extraParams: { v: 2 },
+    extraParams: { v: 3 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':

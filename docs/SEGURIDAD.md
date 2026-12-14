@@ -88,6 +88,15 @@ Cuando el dueño cambia el nivel de un mod, la sala se lo comunica al instante (
 - Resolver un enlace exige haber iniciado sesión.
 - Al añadir el GIF a la bandeja, el servidor vuelve a validar la URL; no se fía de lo que resolvió el cliente.
 
+### Vídeos de YouTube por enlace (`src/security/youtube.ts`)
+- No se descarga ni se guarda nada: OBS reproduce el vídeo con el reproductor oficial de YouTube (`youtube-nocookie.com`) y la sala solo guarda el id del vídeo y si está en pausa.
+- El servidor saca el id con una lista cerrada de dominios de YouTube, solo `https`, y exige un id de 11 caracteres `[A-Za-z0-9_-]`. Con eso se construye la URL; nunca se usa la URL que manda el usuario.
+- Sigue las reglas de los vídeos subidos: plan Pro del streamer, Mod medio no puede, Mod básico va a la cola.
+- Play, pausa y «volver a empezar» (`stage:media`) solo para quien puede editar el tablero.
+- Cada vídeo de YouTube empieza al 5 % de volumen (para no asustar al directo) y se sube con la barra del propio vídeo en el tablero. El overlay reenvía volumen y play/pausa a los 0,8, 2 y 4 s de cargar, porque las órdenes que llegan antes de que el reproductor esté listo se pierden.
+- La CSP permite `frame-src https://www.youtube-nocookie.com` e `img-src https://i.ytimg.com` (miniaturas).
+- El sitio manda `Referrer-Policy: no-referrer`, pero YouTube rechaza reproductores sin referrer (error 153). Por eso el iframe lleva `referrerpolicy="strict-origin-when-cross-origin"`, que solo envía el dominio y solo a YouTube.
+
 ### Cabeceras y CSP (`src/index.ts` → `pageCsp`, `public/_headers`)
 - La CSP permite scripts solo del propio dominio, `object-src 'none'`, `base-uri 'none'` e imágenes solo de los dominios necesarios.
 - **Está en dos sitios y hay que cambiar los dos:** las páginas HTML se sirven directamente desde los assets, sin pasar por el Worker (`run_worker_first` solo cubre `/api/*` y `/ws/*`), así que en producción la CSP que vale es la de `public/_headers`.

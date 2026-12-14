@@ -6,6 +6,7 @@ import {
   initThemeToggle,
   makePanelDraggable,
   sendTextMeme,
+  youtubePreview,
   showToast,
   uploadMedia,
   modLevelBadge,
@@ -151,6 +152,7 @@ const stage = new InteractiveStage({
   onSelect: (item) => renderSelectionBar(item),
   onDropTrayItem: (trayId, x, y, reqId) => socket.send({ type: 'stage:spawn', trayId, x, y, reqId }),
   onRestore: (id) => socket?.send({ type: 'stage:restore', id }),
+  onMediaControl: (id, action) => socket?.send({ type: 'stage:media', id, action }),
   onDropLocalFile: async (file) => handleUpload(file, true),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
   onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
@@ -187,7 +189,7 @@ function renderSelectionBar(item) {
 
   els.selectionControls.append(name, frontBtn, timerBtn);
 
-  if (item.kind === 'video' || item.kind === 'audio') {
+  if (item.kind === 'video' || item.kind === 'audio' || item.kind === 'youtube') {
     const muteBtn = document.createElement('button');
     muteBtn.className = 'btn btn-sm';
     muteBtn.textContent = item.muted ? 'Activar audio' : 'Mutear';
@@ -248,6 +250,8 @@ function renderTray() {
       preview.appendChild(vid);
     } else if (item.kind === 'audio') {
       preview.textContent = `Audio: ${item.name}`;
+    } else if (item.kind === 'youtube') {
+      preview.appendChild(youtubePreview(item));
     } else {
       const txt = document.createElement('div');
       txt.style.padding = '10px';
@@ -627,6 +631,8 @@ function renderQueue() {
       preview.appendChild(vid);
     } else if (item.kind === 'audio') {
       preview.textContent = `Audio: ${item.name}`;
+    } else if (item.kind === 'youtube') {
+      preview.appendChild(youtubePreview(item));
     } else {
       preview.textContent = item.text || item.name;
     }
@@ -634,7 +640,7 @@ function renderQueue() {
     const meta = document.createElement('div');
     meta.style.fontSize = '12px';
     meta.style.color = 'var(--muted)';
-    meta.textContent = `@${item.sender} (${item.mimeType === 'image/gif' ? 'GIF' : item.kind.toUpperCase()})`;
+    meta.textContent = `@${item.sender} (${item.mimeType === 'image/gif' ? 'GIF' : item.kind === 'youtube' ? 'YouTube' : item.kind.toUpperCase()})`;
 
     const row = document.createElement('div');
     row.style.display = 'flex';

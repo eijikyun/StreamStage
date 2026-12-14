@@ -1166,3 +1166,113 @@ button, input, select {
 .stage-canvas.tool-eraser .stage-item {
   cursor: cell !important;
 }
+
+/* --- YouTube by link --- */
+.yt-preview {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  background: #000;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.yt-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+}
+
+.yt-badge {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  padding: 2px 6px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  background: #e11d2e;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.stage-item .yt-controls {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.stage-item .yt-controls[hidden] {
+  display: none;
+}
+
+.yt-btn {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgba(17, 24, 39, 0.72);
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+.yt-btn:hover {
+  background: rgba(17, 24, 39, 0.9);
+}
+
+.yt-btn.yt-restart {
+  width: 30px;
+  height: 30px;
+}
+
+.stage-item.yt-paused .yt-preview img {
+  filter: grayscale(0.6) brightness(0.8);
+}
+
+.stage-item .yt-volume {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: min(80%, 220px);
+  padding: 4px 8px;
+  color: #fff;
+  background: rgba(17, 24, 39, 0.78);
+  border-radius: 999px;
+  cursor: default;
+}
+
+.stage-item .yt-volume[hidden] {
+  display: none;
+}
+
+.stage-item .yt-volume input {
+  flex: 1;
+  min-width: 0;
+  accent-color: #e11d2e;
+  cursor: pointer;
+}
+
+.yt-volume-pct {
+  min-width: 30px;
+  font-size: 11px;
+  font-weight: 600;
+  text-align: right;
+}
+
+.stage-item .yt-badge {
+  bottom: auto;
+  top: 6px;
+}

@@ -14,6 +14,7 @@ import {
 } from '../security/validation';
 import { saveMediaObject, serveMediaObject } from '../storage/media-store';
 import { resolveGifLink, validGifMediaUrl } from '../security/gif-links';
+import { fetchYouTubeTitle, parseYouTubeLink } from '../security/youtube';
 import { SESSION_UID_HEADER, type Env, type RoomMeta, type TrayItem } from '../types';
 import { getRegistryStub } from './auth';
 
@@ -417,6 +418,56 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
       );
     }
     return Response.json({ url: resolved }, { headers: securityHeaders() });
+  }
+
+  // 5d. Add a YouTube video by link (nothing downloaded): POST /api/rooms/:roomId/youtube
+  const ytMatch = pathname.match(/^\/api\/rooms\/([a-z0-9-]+)\/youtube$/i);
+  if (ytMatch && request.method === 'POST') {
+    const roomId = ytMatch[1];
+    const body = (await request.json().catch(() => ({}))) as {
+      token?: string;
+      url?: string;
+      sender?: string;
+      autoSpawn?: boolean;
+    };
+    const yt = parseYouTubeLink(String(body.url ?? ''));
+    if (!yt) {
+      return Response.json({ error: 'Ese enlace no es un vídeo de YouTube válido.' }, { status: 400 });
+    }
+    const title = await fetchYouTubeTitle(yt.id);
+    const trayItem: TrayItem = {
+      id: `yt-${crypto.randomUUID().slice(0, 10)}`,
+      kind: 'youtube',
+      name: title || 'Vídeo de YouTube',
+      sender: sanitizeDisplayName(body.sender, 'mod'),
+      createdAt: Date.now(),
+      url: `https://www.youtube.com/watch?v=${yt.id}`,
+      videoId: yt.id,
+      startSec: yt.start,
+      aspectRatio: 16 / 9,
+    };
+
+    let callerEmail: string | undefined;
+    const uid = await getSessionUserId(request, env);
+    if (uid) {
+      const reg = getRegistryStub(env);
+      const uRes = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}`);
+      if (uRes.ok) {
+        const uData = (await uRes.json()) as { user?: { email?: string } };
+        callerEmail = uData.user?.email;
+      }
+    }
+
+    const stub = getRoomStub(env, roomId);
+    const trayRes = await stub.fetch('https://room/tray', {
+      method: 'POST',
+      headers: roomHeaders(uid),
+      body: JSON.stringify({ token: body.token, email: callerEmail, item: trayItem, autoSpawn: Boolean(body.autoSpawn) }),
+    });
+    return new Response(trayRes.body, {
+      status: trayRes.status,
+      headers: { 'Content-Type': 'application/json', ...securityHeaders() },
+    });
   }
 
   // 5c. Add a GIF by link (no upload, nothing stored): POST /api/rooms/:roomId/gif

@@ -69,7 +69,7 @@ const MAX_POINTS_PER_STROKE = 400;
 const MAX_RECENTLY_REMOVED = 40;
 // Bump when the OBS overlay page learns to draw something new, so the studio can ask
 // the streamer to refresh the browser source cache (2 = drawings)
-const OVERLAY_VERSION = 2;
+const OVERLAY_VERSION = 3; // 3 = YouTube
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
@@ -946,7 +946,13 @@ export class StreamRoom extends DurableObject<Env> {
       // - modexpert: can upload everything directly
       // - modmedium: photos/text direct, GIFs MUST go to approval queue, videos/audio forbidden
       // - modbeginner: everything MUST go to approval queue first
-      if (modLevel === 'modmedium' && (body.item.kind === 'video' || body.item.kind === 'audio')) {
+      if (body.item.kind === 'youtube' && !(await this.getGateLimits()).allowVideoUploads) {
+        return Response.json(
+          { error: 'Los vídeos de YouTube están disponibles en el plan Pro del streamer.' },
+          { status: 403 }
+        );
+      }
+      if (modLevel === 'modmedium' && (body.item.kind === 'video' || body.item.kind === 'audio' || body.item.kind === 'youtube')) {
         return Response.json(
           { error: 'Tu permiso (modmedium) no permite subir videos ni audios.' },
           { status: 403 }
@@ -1140,6 +1146,9 @@ export class StreamRoom extends DurableObject<Env> {
     } else if (trayItem.kind === 'audio') {
       width = 20;
       height = 10;
+    } else if (trayItem.kind === 'youtube') {
+      width = 36;
+      height = 36; // 16:9 on a 16:9 stage
     } else {
       // Calculate % height relative to 16:9 canvas so aspect ratio is preserved
       width = 28;
@@ -1165,9 +1174,13 @@ export class StreamRoom extends DurableObject<Env> {
       rotation: 0,
       zIndex: this.topZ,
       opacity: 1,
-      volume: 0.8,
+      // YouTube always starts very low (5 %); it is turned up from the board
+      volume: trayItem.kind === 'youtube' ? 0.05 : 0.8,
       muted: this.settings.mutedAll,
       loop: trayItem.kind === 'video',
+      ...(trayItem.kind === 'youtube'
+        ? { playing: true, playOffset: trayItem.startSec || 0, playStartedAt: Date.now() }
+        : {}),
       expiresAt,
     };
   }
@@ -1377,6 +1390,31 @@ export class StreamRoom extends DurableObject<Env> {
         this.rememberRemoved(removed);
         await this.persistState();
         this.broadcast({ type: 'stage:removed', id });
+        break;
+      }
+
+      case 'stage:media': {
+        // Play / pause / restart a YouTube video on the board (OBS follows)
+        if (!canEditStage) return;
+        const item = this.stage.get(String(msg.id ?? ''));
+        if (!item || item.kind !== 'youtube') return;
+        const now = Date.now();
+        const position = (item.playOffset || 0) + (item.playing ? Math.max(0, (now - (item.playStartedAt || now)) / 1000) : 0);
+        if (msg.action === 'pause' && item.playing) {
+          item.playing = false;
+          item.playOffset = position;
+        } else if (msg.action === 'play' && !item.playing) {
+          item.playing = true;
+          item.playStartedAt = now;
+        } else if (msg.action === 'restart') {
+          item.playing = true;
+          item.playOffset = item.startSec || 0;
+          item.playStartedAt = now;
+        } else {
+          return;
+        }
+        await this.persistState();
+        this.broadcast({ type: 'stage:updated', item });
         break;
       }
 

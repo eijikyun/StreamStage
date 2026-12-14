@@ -296,7 +296,49 @@ export async function sendGifLink({ roomId, token, url, sender, autoSpawn = fals
   return data;
 }
 
+// --- YouTube by link: OBS plays it with YouTube's player, nothing is uploaded ---
+const YT_LINK_RE = /^https:\/\/((www\.|m\.|music\.)?youtube\.com\/(watch\?|shorts\/|live\/|embed\/)|youtu\.be\/)\S+$/i;
+
+export function looksLikeYouTubeLink(text) {
+  return YT_LINK_RE.test(String(text || '').trim());
+}
+
+export async function sendYouTubeLink({ roomId, token, url, sender, autoSpawn = false }) {
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/youtube`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token, url, sender, autoSpawn }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `Error al enviar el vídeo (${res.status})`);
+  return data;
+}
+
+/** Tray/queue preview of a YouTube item: thumbnail with a play badge */
+export function youtubePreview(item) {
+  const box = document.createElement('div');
+  box.className = 'yt-preview';
+  if (/^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
+    const img = document.createElement('img');
+    img.src = `https://i.ytimg.com/vi/${item.videoId}/mqdefault.jpg`;
+    img.alt = '';
+    img.draggable = false;
+    img.referrerPolicy = 'no-referrer';
+    box.appendChild(img);
+  }
+  const badge = document.createElement('span');
+  badge.className = 'yt-badge';
+  badge.textContent = '▶ YouTube';
+  box.appendChild(badge);
+  box.title = item.name || 'YouTube';
+  return box;
+}
+
 export async function sendTextMeme({ roomId, token, text, sender, textColor, bgColor, autoSpawn = false }) {
+  // A pasted YouTube link becomes a video (played from YouTube, nothing uploaded)
+  if (looksLikeYouTubeLink(text)) {
+    return sendYouTubeLink({ roomId, token, url: text.trim(), sender, autoSpawn });
+  }
   // A pasted Tenor/Giphy/Imgur link becomes a GIF instead of text
   if (looksLikeGifLink(text)) {
     return sendGifLink({ roomId, token, url: text.trim(), sender, autoSpawn });
@@ -460,7 +502,7 @@ export function buildDrawingSvg(item) {
  * Interactive 16:9 Stage Controller (used by Studio and by Mod Panel when Mods Live is ON).
  */
 export class InteractiveStage {
-  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove, onDraw, onAddText, onRestore }) {
+  constructor({ canvasEl, canEdit, onUpdate, onRemove, onSelect, onDropTrayItem, onDropLocalFile, onCursorMove, onDraw, onAddText, onRestore, onMediaControl }) {
     this.canvasEl = canvasEl;
     this.canEdit = canEdit;
     this.onUpdate = onUpdate;
@@ -472,6 +514,7 @@ export class InteractiveStage {
     this.onDraw = onDraw;
     this.onAddText = onAddText;
     this.onRestore = onRestore;
+    this.onMediaControl = onMediaControl;
     // Undo/redo of this user's own board actions
     this.undoStack = [];
     this.redoStack = [];
@@ -1125,11 +1168,97 @@ export class InteractiveStage {
         });
       } else if (item.kind === 'drawing') {
         node.appendChild(buildDrawingSvg(item));
+      } else if (item.kind === 'youtube') {
+        // Board shows the thumbnail (OBS plays the real video) plus play/pause controls
+        node.appendChild(youtubePreview(item));
+        const controls = document.createElement('div');
+        controls.className = 'yt-controls';
+        const mk = (cls, label, action) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `yt-btn ${cls}`;
+          b.title = label;
+          b.setAttribute('aria-label', label);
+          b.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+          b.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            const current = this.items.get(item.id);
+            if (!current || !this.canEdit) return;
+            this.onMediaControl?.(item.id, action === 'toggle' ? (current.playing ? 'pause' : 'play') : action);
+          });
+          return b;
+        };
+        controls.append(mk('yt-toggle', 'Reproducir / pausar', 'toggle'), mk('yt-restart', 'Volver a empezar', 'restart'));
+        node.appendChild(controls);
+
+        // Volume: starts at 5 % and goes up 1 % at a time
+        const vol = document.createElement('div');
+        vol.className = 'yt-volume';
+        vol.innerHTML =
+          '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 010 7"/></svg>';
+        const range = document.createElement('input');
+        range.type = 'range';
+        range.min = '0';
+        range.max = '100';
+        range.step = '1';
+        range.setAttribute('aria-label', 'Volumen');
+        const pct = document.createElement('span');
+        pct.className = 'yt-volume-pct';
+        vol.append(range, pct);
+        for (const ev of ['pointerdown', 'mousedown', 'dblclick']) vol.addEventListener(ev, (e) => e.stopPropagation());
+        const send = (commit) => {
+          const current = this.items.get(item.id);
+          if (!current || !this.canEdit) return;
+          const volume = Number(range.value) / 100;
+          current.volume = volume;
+          current.muted = false;
+          pct.textContent = `${range.value}%`;
+          this.localEditAt.set(item.id, performance.now());
+          this.onUpdate?.(item.id, { volume, muted: false }, commit);
+        };
+        let lastSent = 0;
+        range.addEventListener('input', () => {
+          const now = performance.now();
+          if (now - lastSent > 80) {
+            lastSent = now;
+            send(false);
+          } else {
+            pct.textContent = `${range.value}%`;
+          }
+        });
+        range.addEventListener('change', () => send(true));
+        node.appendChild(vol);
       }
 
       this.attachItemInteractions(node, item.id);
       this.canvasEl.appendChild(node);
       this.nodes.set(item.id, node);
+    }
+
+    if (item.kind === 'youtube') {
+      const toggle = node.querySelector('.yt-toggle');
+      if (toggle) {
+        toggle.innerHTML = item.playing
+          ? '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>'
+          : '<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><path d="M8 5.5v13l11-6.5z"/></svg>';
+        toggle.title = item.playing ? 'Pausar' : 'Reproducir';
+      }
+      const restart = node.querySelector('.yt-restart');
+      if (restart && !restart.firstChild) {
+        restart.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 108-8 8 8 0 00-6 2.7"/><path d="M4 4v4h4"/></svg>';
+      }
+      node.querySelector('.yt-controls').hidden = !this.canEdit;
+      const volBox = node.querySelector('.yt-volume');
+      if (volBox) {
+        volBox.hidden = !this.canEdit;
+        const range = volBox.querySelector('input');
+        if (document.activeElement !== range) {
+          const v = Math.round((item.volume ?? 0.05) * 100);
+          range.value = String(v);
+          volBox.querySelector('.yt-volume-pct').textContent = item.muted ? 'Silencio' : `${v}%`;
+        }
+      }
+      node.classList.toggle('yt-paused', !item.playing);
     }
 
     if (item.kind === 'text') {

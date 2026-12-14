@@ -6,6 +6,7 @@ import {
   makePanelDraggable,
   promptRenameUser,
   sendTextMeme,
+  youtubePreview,
   showToast,
   uploadMedia,
   modLevelBadge,
@@ -141,6 +142,7 @@ const stage = new InteractiveStage({
   onRemove: (id) => socket?.send({ type: 'stage:remove', id }),
   onDropTrayItem: (trayId, x, y, reqId) => socket?.send({ type: 'stage:spawn', trayId, x, y, reqId }),
   onRestore: (id) => socket?.send({ type: 'stage:restore', id }),
+  onMediaControl: (id, action) => socket?.send({ type: 'stage:media', id, action }),
   onDropLocalFile: (file) => handleUpload(file),
   onCursorMove: (x, y) => socket?.send({ type: 'cursor:move', x, y }),
   onDraw: (stroke) => socket?.send({ type: 'stage:draw', ...stroke }),
@@ -216,6 +218,8 @@ function renderTray() {
       preview.textContent = `Video: ${item.name}`;
     } else if (item.kind === 'audio') {
       preview.textContent = `Audio: ${item.name}`;
+    } else if (item.kind === 'youtube') {
+      preview.appendChild(youtubePreview(item));
     } else {
       preview.textContent = item.text || item.name;
     }
@@ -537,14 +541,14 @@ els.sendTextBtn.addEventListener('click', async () => {
     if (res.queued) {
       if (res.item) pending.set(res.item.id, res.item);
       renderTray();
-      showToast(res.item?.kind === 'image' ? 'GIF enviado a la cola de aprobación' : 'Texto enviado a la cola de aprobación', 3000);
+      showToast(`${res.item?.kind === 'youtube' ? 'Vídeo' : res.item?.kind === 'image' ? 'GIF' : 'Texto'} enviado a la cola de aprobación`, 3000);
     } else {
       if (res.item) myTrayIds.add(res.item.id);
       renderTray();
       showToast(
         allowModsLive && modLevel !== 'modbeginner'
           ? 'Colocado en margen fuera de cámara'
-          : res.item?.kind === 'image' ? 'GIF enviado a la bandeja' : 'Texto enviado a la bandeja'
+          : `${res.item?.kind === 'youtube' ? 'Vídeo' : res.item?.kind === 'image' ? 'GIF' : 'Texto'} enviado a la bandeja`
       );
     }
   } catch (err) {

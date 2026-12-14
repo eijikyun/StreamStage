@@ -1,4 +1,5 @@
 import { GIF_CSP_SOURCES } from './security/gif-links';
+import { YOUTUBE_FRAME_ORIGIN, YOUTUBE_THUMB_ORIGIN } from './security/youtube';
 import { AccountRegistry } from './account-registry';
 import { StreamRoom } from './room';
 import { handleApiRequest } from './routes/api';
@@ -21,10 +22,10 @@ function pageCsp(url: URL): string {
     "script-src 'self' https://cdn.paddle.com https://sandbox-cdn.paddle.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.paddle.com https://sandbox-cdn.paddle.com",
     "font-src 'self' https://fonts.gstatic.com",
-    `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES} https://*.paddle.com`,
+    `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES} ${YOUTUBE_THUMB_ORIGIN} https://*.paddle.com`,
     "media-src 'self' blob:",
     `connect-src 'self' ${wsOrigin} https://*.paddle.com`,
-    "frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com https://checkout.paddle.com https://sandbox-checkout.paddle.com",
+    `frame-src 'self' ${YOUTUBE_FRAME_ORIGIN} https://buy.paddle.com https://sandbox-buy.paddle.com https://checkout.paddle.com https://sandbox-checkout.paddle.com`,
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
