@@ -69,7 +69,7 @@ const MAX_POINTS_PER_STROKE = 400;
 const MAX_RECENTLY_REMOVED = 40;
 // Bump when the OBS overlay page learns to draw something new, so the studio can ask
 // the streamer to refresh the browser source cache (2 = drawings)
-const OVERLAY_VERSION = 3; // 3 = YouTube
+const OVERLAY_VERSION = 4; // 3 = YouTube, 4 = mirror
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
@@ -1351,6 +1351,7 @@ export class StreamRoom extends DurableObject<Env> {
         if (typeof patch.width === 'number') current.width = clamp(patch.width, 4, 120);
         if (typeof patch.height === 'number') current.height = clamp(patch.height, 4, 120);
         if (typeof patch.rotation === 'number') current.rotation = patch.rotation % 360;
+        if (typeof patch.flipX === 'boolean') current.flipX = current.kind === 'text' || current.kind === 'audio' ? false : patch.flipX;
         if (typeof patch.opacity === 'number') current.opacity = clamp(patch.opacity, 0.1, 1);
         if (typeof patch.volume === 'number') current.volume = clamp(patch.volume, 0, 1);
         if (typeof patch.muted === 'boolean') current.muted = patch.muted;

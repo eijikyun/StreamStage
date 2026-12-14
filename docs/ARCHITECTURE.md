@@ -93,7 +93,7 @@ flowchart LR
 ### H. Versión del overlay de OBS
 - OBS guarda en caché la página del overlay y puede seguir con una copia vieja que no sabe pintar lo nuevo (por ejemplo, los dibujos).
 - El overlay se conecta con `v=N` y la sala lo compara con `OVERLAY_VERSION` (`src/room.ts`). Si es menor, el estudio muestra «OBS desactualizado» y explica cómo actualizar la caché.
-- Historial: 2 = dibujos, 3 = vídeos de YouTube.
+- Historial: 2 = dibujos, 3 = vídeos de YouTube, 4 = espejo.
 - **Cada vez que el overlay aprenda a pintar algo nuevo, sube `OVERLAY_VERSION` en `src/room.ts` y `extraParams.v` en `public/js/overlay.js`.**
 
 ### E. Actualizar diseño visual

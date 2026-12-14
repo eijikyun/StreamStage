@@ -111,6 +111,7 @@ export interface StageItem extends TrayItem {
   width: number; // percentage 0..100
   height: number; // percentage 0..100
   rotation: number; // degrees
+  flipX?: boolean; // mirrored horizontally
   zIndex: number;
   opacity: number; // 0..1
   volume: number; // 0..1

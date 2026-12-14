@@ -189,6 +189,15 @@ function renderSelectionBar(item) {
 
   els.selectionControls.append(name, frontBtn, timerBtn);
 
+  if (stage.canFlip(item)) {
+    const flipBtn = document.createElement('button');
+    flipBtn.className = 'btn btn-sm';
+    flipBtn.textContent = 'Espejo';
+    flipBtn.title = 'Voltear en espejo (H)';
+    flipBtn.onclick = () => stage.flipSelected();
+    els.selectionControls.append(flipBtn);
+  }
+
   if (item.kind === 'video' || item.kind === 'audio' || item.kind === 'youtube') {
     const muteBtn = document.createElement('button');
     muteBtn.className = 'btn btn-sm';

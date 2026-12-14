@@ -314,6 +314,64 @@ export async function sendYouTubeLink({ roomId, token, url, sender, autoSpawn = 
   return data;
 }
 
+// Board copy of a YouTube video: always muted (the sound comes only from OBS),
+// follows the same play/pause/position as the overlay.
+function boardYtPosition(item) {
+  const elapsed = item.playing ? Math.max(0, (Date.now() - (item.playStartedAt || Date.now())) / 1000) : 0;
+  return (item.playOffset || 0) + elapsed;
+}
+
+function boardYtCommand(frame, func, args = []) {
+  frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube-nocookie.com');
+}
+
+function buildBoardYouTubeFrame(item, host) {
+  const frame = document.createElement('iframe');
+  const params = new URLSearchParams({
+    enablejsapi: '1',
+    autoplay: '1',
+    mute: '1',
+    controls: '0',
+    playsinline: '1',
+    rel: '0',
+    iv_load_policy: '3',
+    disablekb: '1',
+    start: String(Math.floor(boardYtPosition(item))),
+    origin: location.origin,
+  });
+  frame.src = `https://www.youtube-nocookie.com/embed/${item.videoId}?${params}`;
+  frame.allow = 'autoplay; encrypted-media';
+  frame.referrerPolicy = 'strict-origin-when-cross-origin';
+  frame.tabIndex = -1;
+  frame.title = item.name || 'YouTube';
+  frame.className = 'yt-board-frame';
+  frame.addEventListener('load', () => {
+    for (const delay of [800, 2000, 4000]) {
+      setTimeout(() => {
+        if (!frame.isConnected) return;
+        boardYtCommand(frame, 'mute');
+        if (delay === 800) host.dataset.ytState = '';
+        else boardYtCommand(frame, host._ytItem?.playing ? 'playVideo' : 'pauseVideo');
+        applyBoardYouTube(host, host._ytItem);
+      }, delay);
+    }
+  });
+  return frame;
+}
+
+function applyBoardYouTube(host, item) {
+  if (!item) return;
+  host._ytItem = item;
+  const frame = host.querySelector('.yt-board-frame');
+  if (!frame) return;
+  const key = `${item.playing}|${item.playOffset}|${item.playStartedAt}`;
+  if (host.dataset.ytState === key) return;
+  host.dataset.ytState = key;
+  boardYtCommand(frame, 'mute');
+  boardYtCommand(frame, 'seekTo', [boardYtPosition(item), true]);
+  boardYtCommand(frame, item.playing ? 'playVideo' : 'pauseVideo');
+}
+
 /** Tray/queue preview of a YouTube item: thumbnail with a play badge */
 export function youtubePreview(item) {
   const box = document.createElement('div');
@@ -588,6 +646,18 @@ export class InteractiveStage {
     }
     this.syncHistoryButtons();
 
+    const flip = document.createElement('button');
+    flip.type = 'button';
+    flip.className = 'board-tool';
+    flip.title = 'Voltear en espejo (H)';
+    flip.setAttribute('aria-label', flip.title);
+    flip.innerHTML =
+      '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18" stroke-dasharray="2 2.5"/><path d="M9 7L3 18h6z"/><path d="M15 7l6 11h-6z"/></svg>';
+    flip.addEventListener('click', () => this.flipSelected());
+    this.flipBtn = flip;
+    bar.appendChild(flip);
+    this.syncFlipButton();
+
     const sep = document.createElement('span');
     sep.className = 'board-tools-sep';
     bar.appendChild(sep);
@@ -649,6 +719,7 @@ export class InteractiveStage {
       else if (key === 'b' || key === 'p') this.setTool('pen');
       else if (key === 't') this.setTool('text');
       else if (key === 'e') this.setTool('eraser');
+      else if (key === 'h') this.flipSelected();
       else if (key === 'escape') this.setTool('select');
     });
   }
@@ -675,7 +746,7 @@ export class InteractiveStage {
   }
 
   snapshot(item) {
-    return { x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation || 0 };
+    return { x: item.x, y: item.y, width: item.width, height: item.height, rotation: item.rotation || 0, flipX: Boolean(item.flipX) };
   }
 
   recordUpdate(id, before) {
@@ -738,6 +809,23 @@ export class InteractiveStage {
       }
     }
     this.syncHistoryButtons();
+  }
+
+  // ---------- Mirror ----------
+  canFlip(item) {
+    return Boolean(item) && ['image', 'video', 'youtube', 'drawing'].includes(item.kind);
+  }
+
+  flipSelected() {
+    const item = this.items.get(this.selectedId);
+    if (!this.canEdit || !this.canFlip(item)) return;
+    const before = this.snapshot(item);
+    this.applyPatch(item.id, { flipX: !item.flipX });
+    this.recordUpdate(item.id, before);
+  }
+
+  syncFlipButton() {
+    if (this.flipBtn) this.flipBtn.disabled = !this.canFlip(this.items.get(this.selectedId));
   }
 
   syncHistoryButtons() {
@@ -830,7 +918,7 @@ export class InteractiveStage {
     const tol = (Number(item.strokeWidth) || 0.4) / 2 + 0.8;
     let prev = null;
     for (let i = 0; i + 1 < pts.length; i += 2) {
-      const x = item.x + (pts[i] / 1000) * item.width;
+      const x = item.x + ((item.flipX ? 1000 - pts[i] : pts[i]) / 1000) * item.width;
       const y = (item.y + (pts[i + 1] / 1000) * item.height) * (9 / 16);
       const q = [x, y];
       if (prev) {
@@ -1027,6 +1115,7 @@ export class InteractiveStage {
       node.classList.toggle('selected', itemId === id && this.canEdit);
       this.syncHandles(node, itemId === id && this.canEdit);
     }
+    this.syncFlipButton();
     this.onSelect?.(id ? this.items.get(id) ?? null : null);
   }
 
@@ -1169,8 +1258,12 @@ export class InteractiveStage {
       } else if (item.kind === 'drawing') {
         node.appendChild(buildDrawingSvg(item));
       } else if (item.kind === 'youtube') {
-        // Board shows the thumbnail (OBS plays the real video) plus play/pause controls
-        node.appendChild(youtubePreview(item));
+        // Board shows the real video muted (sound only from OBS) plus play/pause controls
+        const preview = youtubePreview(item);
+        if (/^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
+          preview.insertBefore(buildBoardYouTubeFrame(item, preview), preview.querySelector('.yt-badge'));
+        }
+        node.appendChild(preview);
         const controls = document.createElement('div');
         controls.className = 'yt-controls';
         const mk = (cls, label, action) => {
@@ -1259,6 +1352,8 @@ export class InteractiveStage {
         }
       }
       node.classList.toggle('yt-paused', !item.playing);
+      const host = node.querySelector('.yt-preview');
+      if (host) applyBoardYouTube(host, item);
     }
 
     if (item.kind === 'text') {
@@ -1277,6 +1372,7 @@ export class InteractiveStage {
     node.style.zIndex = String(item.zIndex || 1);
     node.style.opacity = String(item.opacity ?? 1);
     node.style.transform = `rotate(${item.rotation || 0}deg)`;
+    node.classList.toggle('flip-x', Boolean(item.flipX));
     node.style.cursor = this.canEdit ? 'grab' : 'default';
 
     const isSelected = this.selectedId === item.id && this.canEdit;

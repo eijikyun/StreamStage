@@ -92,6 +92,7 @@ function upsert(item) {
   el.style.zIndex = String(item.zIndex || 1);
   el.style.opacity = String(item.opacity ?? 1);
   el.style.transform = `rotate(${item.rotation || 0}deg)`;
+  el.classList.toggle('flip-x', Boolean(item.flipX));
 
   if (item.kind === 'youtube') applyYouTube(el, item);
 
@@ -188,7 +189,7 @@ if (roomId && token) {
     token,
     name: 'OBS',
     // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
-    extraParams: { v: 3 },
+    extraParams: { v: 4 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':

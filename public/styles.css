@@ -1234,8 +1234,19 @@ button, input, select {
   height: 30px;
 }
 
-.stage-item.yt-paused .yt-preview img {
-  filter: grayscale(0.6) brightness(0.8);
+.stage-item.yt-paused .yt-preview img,
+.stage-item.yt-paused .yt-board-frame {
+  filter: grayscale(0.5) brightness(0.8);
+}
+
+/* Muted live copy on the board; clicks go to the item, never to YouTube */
+.yt-preview .yt-board-frame {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  pointer-events: none;
 }
 
 .stage-item .yt-volume {
@@ -1275,4 +1286,13 @@ button, input, select {
 .stage-item .yt-badge {
   bottom: auto;
   top: 6px;
+}
+
+/* Mirror (only the content, so handles and buttons stay readable) */
+.stage-item.flip-x > img,
+.stage-item.flip-x > video,
+.stage-item.flip-x > .drawing-svg,
+.stage-item.flip-x > .yt-preview img,
+.stage-item.flip-x > .yt-preview .yt-board-frame {
+  transform: scaleX(-1);
 }

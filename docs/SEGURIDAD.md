@@ -94,6 +94,7 @@ Cuando el dueño cambia el nivel de un mod, la sala se lo comunica al instante (
 - Sigue las reglas de los vídeos subidos: plan Pro del streamer, Mod medio no puede, Mod básico va a la cola.
 - Play, pausa y «volver a empezar» (`stage:media`) solo para quien puede editar el tablero.
 - Cada vídeo de YouTube empieza al 5 % de volumen (para no asustar al directo) y se sube con la barra del propio vídeo en el tablero. El overlay reenvía volumen y play/pausa a los 0,8, 2 y 4 s de cargar, porque las órdenes que llegan antes de que el reproductor esté listo se pierden.
+- En el tablero (estudio y mods) se ve el vídeo real, pero siempre silenciado (`mute=1` y orden `mute`) para que el sonido salga solo de OBS. El iframe lleva `pointer-events: none`: los clics van al elemento del tablero, nunca a YouTube.
 - La CSP permite `frame-src https://www.youtube-nocookie.com` e `img-src https://i.ytimg.com` (miniaturas).
 - El sitio manda `Referrer-Policy: no-referrer`, pero YouTube rechaza reproductores sin referrer (error 153). Por eso el iframe lleva `referrerpolicy="strict-origin-when-cross-origin"`, que solo envía el dominio y solo a YouTube.
 
