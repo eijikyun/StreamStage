@@ -1218,11 +1218,14 @@ export class InteractiveStage {
 
       if (item.kind === 'image') {
         const img = document.createElement('img');
+        img.loading = 'lazy';
+        img.decoding = 'async';
         img.src = item.url;
         img.draggable = false;
         node.appendChild(img);
       } else if (item.kind === 'video') {
         const vid = document.createElement('video');
+        vid.preload = 'metadata';
         vid.src = item.url;
         vid.autoplay = true;
         vid.loop = item.loop !== false;

@@ -162,7 +162,7 @@ function canMoveLive() {
   return allowModsLive && modLevel !== 'modbeginner';
 }
 
-function applyModeUI() {
+function applyModeUI(skipTrayRender = false) {
   const canMove = canMoveLive();
   // Everyone sees the canvas; it is greyed out and view-only when this mod can't move things
   els.liveStagePanel.style.display = 'flex';
@@ -181,7 +181,7 @@ function applyModeUI() {
 
   const info = modLevelInfo(modLevel);
   els.permHint.textContent = `${info.label}: ${info.hint}`;
-  renderTray();
+  if (!skipTrayRender) renderTray();
 }
 
 function renderTray() {
@@ -198,6 +198,7 @@ function renderTray() {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const { item, isPending } of list) {
     const card = document.createElement('div');
     card.className = isPending ? 'tray-card tray-card-pending' : 'tray-card';
@@ -212,6 +213,9 @@ function renderTray() {
     preview.style.height = '88px';
     if (item.kind === 'image') {
       const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.fetchPriority = 'low';
       img.src = item.url;
       preview.appendChild(img);
     } else if (item.kind === 'video') {
@@ -265,8 +269,9 @@ function renderTray() {
     }
 
     card.append(preview, footer);
-    els.trayList.append(card);
+    frag.append(card);
   }
+  els.trayList.append(frag);
 }
 
 async function handleUpload(file) {
@@ -330,19 +335,26 @@ function startModSession(token) {
     },
     onMessage: (msg) => {
       switch (msg.type) {
-        case 'sync':
+        case 'sync': {
           els.roomTitle.textContent = msg.title || 'Moderación';
           modLevel = msg.modLevel || 'modbeginner';
           allowModsLive = Boolean(msg.settings?.allowModsLive);
           tray = new Map((msg.tray || []).map((i) => [i.id, i]));
           pending = new Map((msg.myPending || []).map((i) => [i.id, i]));
           myTrayIds = new Set(msg.myTrayIds || []);
-          stage.setItems(msg.stage || []);
-          applyModeUI();
+          els.trayCount.textContent = String(tray.size + pending.size);
+          applyModeUI(true);
+          // Let the UI shell paint first; hydrate stage and tray media afterward
+          const stageSnapshot = msg.stage || [];
+          requestAnimationFrame(() => {
+            stage.setItems(stageSnapshot);
+            setTimeout(() => renderTray(), 0);
+          });
           if (msg.previewActive) {
             socket?.send({ type: 'rtc:request_offer' });
           }
           break;
+        }
         case 'queue:resolved':
           if (msg.approved) myTrayIds.add(msg.id);
           if (pending.delete(msg.id)) {
@@ -424,8 +436,13 @@ function startModSession(token) {
 }
 
 async function bootstrap() {
-  const res = await fetch('/api/auth/me');
-  const data = await res.json();
+  // Run auth, whitelist, and optional saved-token checks in parallel to avoid serial round-trips
+  const [meRes, accessRes, tokenRes] = await Promise.all([
+    fetch('/api/auth/me'),
+    fetch(`/api/rooms/${encodeURIComponent(roomId)}/mod-access`),
+    modToken ? fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(modToken)}`) : Promise.resolve(null),
+  ]);
+  const data = await meRes.json().catch(() => ({}));
 
   if (!data.authenticated || !data.user) {
     const returnUrl = `/mod?room=${encodeURIComponent(roomId)}`;
@@ -448,7 +465,6 @@ async function bootstrap() {
   }
 
   // Strict whitelist check: if not added by streamer, never open code gate or board!
-  const accessRes = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/mod-access`);
   const accessData = await accessRes.json().catch(() => ({ allowed: false }));
   if (!accessRes.ok || !accessData.allowed) {
     els.deniedEmail.textContent = currentUser.email || '';
@@ -456,10 +472,9 @@ async function bootstrap() {
     return;
   }
 
-  // If we already have a valid token in sessionStorage, verify it
+  // If we already have a valid token in sessionStorage, reuse the parallel verification
   if (modToken) {
-    const v = await fetch(`/api/rooms/${encodeURIComponent(roomId)}/auth?token=${encodeURIComponent(modToken)}`);
-    if (v.ok) {
+    if (tokenRes?.ok) {
       startModSession(modToken);
       return;
     }

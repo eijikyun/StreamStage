@@ -238,6 +238,7 @@ function renderTray() {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const item of list) {
     const card = document.createElement('div');
     card.className = 'tray-card';
@@ -250,12 +251,17 @@ function renderTray() {
     preview.className = 'tray-preview';
     if (item.kind === 'image') {
       const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.fetchPriority = 'low';
       img.src = item.url;
       preview.appendChild(img);
     } else if (item.kind === 'video') {
       const vid = document.createElement('video');
-      vid.src = item.url;
+      vid.preload = 'metadata';
       vid.muted = true;
+      vid.playsInline = true;
+      vid.src = item.url;
       preview.appendChild(vid);
     } else if (item.kind === 'audio') {
       preview.textContent = `Audio: ${item.name}`;
@@ -298,8 +304,9 @@ function renderTray() {
 
     footer.append(sender, dismiss);
     card.append(preview, footer);
-    els.trayList.append(card);
+    frag.append(card);
   }
+  els.trayList.append(frag);
 }
 
 function applySettingsUI() {
@@ -369,20 +376,29 @@ if (await initAuth()) {
     },
     onMessage: (msg) => {
       switch (msg.type) {
-        case 'sync':
+        case 'sync': {
           settings = msg.settings;
           applySettingsUI();
-          stage.setItems(msg.stage || []);
           tray = new Map((msg.tray || []).map((i) => [i.id, i]));
           queue = new Map((msg.queue || []).map((i) => [i.id, i]));
           alerts = new Map((msg.alerts || []).map((a) => [a.id, a]));
           allowedMods = msg.allowedMods || [];
-          renderTray();
-          renderQueue();
+          els.trayCount.textContent = String(tray.size);
+          els.queueCount.textContent = String(queue.size);
           renderAlerts();
           renderAllowedMods();
           updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
+          // Let the UI shell paint first; hydrate stage and tray media afterward
+          const stageSnapshot = msg.stage || [];
+          requestAnimationFrame(() => {
+            stage.setItems(stageSnapshot);
+            setTimeout(() => {
+              renderTray();
+              renderQueue();
+            }, 0);
+          });
           break;
+        }
         case 'notice':
           showToast(msg.message);
           break;
@@ -621,6 +637,7 @@ function renderQueue() {
     return;
   }
 
+  const frag = document.createDocumentFragment();
   for (const item of list) {
     const card = document.createElement('div');
     card.className = 'tray-card';
@@ -630,13 +647,18 @@ function renderQueue() {
     preview.className = 'tray-preview';
     if (item.kind === 'image') {
       const img = document.createElement('img');
+      img.loading = 'lazy';
+      img.decoding = 'async';
+      img.fetchPriority = 'low';
       img.src = item.url;
       preview.appendChild(img);
     } else if (item.kind === 'video') {
       const vid = document.createElement('video');
-      vid.src = item.url;
+      vid.preload = 'metadata';
       vid.muted = true;
       vid.controls = true;
+      vid.playsInline = true;
+      vid.src = item.url;
       preview.appendChild(vid);
     } else if (item.kind === 'audio') {
       preview.textContent = `Audio: ${item.name}`;
@@ -676,8 +698,9 @@ function renderQueue() {
 
     row.append(approveBtn, rejectBtn);
     card.append(preview, meta, row);
-    els.queueList.append(card);
+    frag.append(card);
   }
+  els.queueList.append(frag);
 }
 
 function formatCountdown(ms) {
