@@ -2,6 +2,7 @@ import {
   InteractiveStage,
   RTC_CONFIG,
   RoomSocket,
+  buildSandboxedWidgetFrame,
   copyText,
   initThemeToggle,
   makePanelDraggable,
@@ -73,21 +74,29 @@ const els = {
   tabQueueBtn: document.getElementById('tabQueueBtn'),
   tabAlertsBtn: document.getElementById('tabAlertsBtn'),
   tabChatBtn: document.getElementById('tabChatBtn'),
+  tabCodeBtn: document.getElementById('tabCodeBtn'),
   trayPanel: document.getElementById('trayPanel'),
   queuePanel: document.getElementById('queuePanel'),
   queueCount: document.getElementById('queueCount'),
   queueList: document.getElementById('queueList'),
   alertsPanel: document.getElementById('alertsPanel'),
   chatPanel: document.getElementById('chatPanel'),
+  codePanel: document.getElementById('codePanel'),
   chatForm: document.getElementById('chatForm'),
   chatEnabledToggle: document.getElementById('chatEnabledToggle'),
   chatPlatform: document.getElementById('chatPlatform'),
   chatChannel: document.getElementById('chatChannel'),
   chatStyle: document.getElementById('chatStyle'),
+  chatThemeGrid: document.getElementById('chatThemeGrid'),
   chatPosition: document.getElementById('chatPosition'),
   chatMaxMessages: document.getElementById('chatMaxMessages'),
   chatActiveSeconds: document.getElementById('chatActiveSeconds'),
   chatTestBtn: document.getElementById('chatTestBtn'),
+  codeWidgetForm: document.getElementById('codeWidgetForm'),
+  widgetName: document.getElementById('widgetName'),
+  widgetCode: document.getElementById('widgetCode'),
+  widgetPreviewBox: document.getElementById('widgetPreviewBox'),
+  widgetPreviewBtn: document.getElementById('widgetPreviewBtn'),
   alertCount: document.getElementById('alertCount'),
   alertForm: document.getElementById('alertForm'),
   alertTitle: document.getElementById('alertTitle'),
@@ -283,6 +292,15 @@ function renderTray() {
       preview.textContent = `Audio: ${item.name}`;
     } else if (item.kind === 'youtube') {
       preview.appendChild(youtubePreview(item));
+    } else if (item.kind === 'widget') {
+      const badge = document.createElement('div');
+      badge.style.padding = '10px';
+      badge.style.textAlign = 'center';
+      badge.style.color = 'var(--text)';
+      badge.style.fontWeight = '600';
+      badge.style.fontSize = '12px';
+      badge.textContent = `</> ${item.name}`;
+      preview.appendChild(badge);
     } else {
       const txt = document.createElement('div');
       txt.style.padding = '10px';
@@ -363,6 +381,9 @@ function applySettingsUI() {
     els.chatPlatform.value = chat.platform || 'twitch';
     if (document.activeElement !== els.chatChannel) els.chatChannel.value = chat.channel || '';
     els.chatStyle.value = chat.style || 'cards';
+    els.chatThemeGrid?.querySelectorAll('.chat-theme-card').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.chatStyle === els.chatStyle.value);
+    });
     els.chatPosition.value = chat.position || 'bottom-left';
     els.chatMaxMessages.value = String(chat.maxMessages ?? 5);
     els.chatActiveSeconds.value = String(chat.activeSeconds ?? 12);
@@ -670,20 +691,23 @@ els.regenModBtn.onclick = () => regenerate('modToken');
 els.regenDockBtn.onclick = () => regenerate('dockToken');
 els.copyDockBtn.onclick = () => copyText(els.dockUrlInput.value, 'Enlace del panel de OBS copiado');
 
-// --- Sidebar Tabs (Bandeja / Cola / Alertas / Chat) ---
+// --- Sidebar Tabs (Bandeja / Cola / Alertas / Chat / Código) ---
 function switchSidebarTab(tab) {
   const isTray = tab === 'tray';
   const isQueue = tab === 'queue';
   const isAlerts = tab === 'alerts';
   const isChat = tab === 'chat';
+  const isCode = tab === 'code';
   els.trayPanel.style.display = isTray ? 'flex' : 'none';
   els.queuePanel.style.display = isQueue ? 'flex' : 'none';
   els.alertsPanel.style.display = isAlerts ? 'flex' : 'none';
   if (els.chatPanel) els.chatPanel.style.display = isChat ? 'flex' : 'none';
+  if (els.codePanel) els.codePanel.style.display = isCode ? 'flex' : 'none';
   els.tabTrayBtn.className = isTray ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.tabQueueBtn.className = isQueue ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.tabAlertsBtn.className = isAlerts ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   if (els.tabChatBtn) els.tabChatBtn.className = isChat ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
+  if (els.tabCodeBtn) els.tabCodeBtn.className = isCode ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.clearTrayBtn.style.display = isTray && tray.size > 0 ? 'inline-flex' : 'none';
 }
 
@@ -691,6 +715,93 @@ els.tabTrayBtn.onclick = () => switchSidebarTab('tray');
 els.tabQueueBtn.onclick = () => switchSidebarTab('queue');
 els.tabAlertsBtn.onclick = () => switchSidebarTab('alerts');
 if (els.tabChatBtn) els.tabChatBtn.onclick = () => switchSidebarTab('chat');
+if (els.tabCodeBtn) els.tabCodeBtn.onclick = () => switchSidebarTab('code');
+
+els.chatThemeGrid?.addEventListener('click', (e) => {
+  const card = e.target.closest('.chat-theme-card');
+  if (!card) return;
+  const style = card.dataset.chatStyle;
+  if (!style) return;
+  els.chatStyle.value = style;
+  els.chatThemeGrid.querySelectorAll('.chat-theme-card').forEach((btn) => {
+    btn.classList.toggle('active', btn === card);
+  });
+  saveChatSettings(`Tema de chat: ${card.querySelector('.chat-theme-name')?.textContent || style}`);
+});
+
+// --- Isolated Visual Code Widgets ---
+const WIDGET_TEMPLATES = {
+  clock: {
+    name: 'Reloj neón',
+    code: `<style>
+  .box { height:100%; display:flex; align-items:center; justify-content:center; }
+  .clk { font:700 42px/1 ui-monospace,monospace; color:#fff; padding:12px 22px; border-radius:14px; background:rgba(9,10,16,.85); border:2px solid #8b5cf6; box-shadow:0 0 22px rgba(139,92,246,.55); letter-spacing:.06em; }
+</style>
+<div class="box"><div class="clk" id="c">00:00:00</div></div>
+<script>
+  const el = document.getElementById('c');
+  const tick = () => el.textContent = new Date().toLocaleTimeString('es-ES', { hour12:false });
+  tick(); setInterval(tick, 1000);
+</script>`,
+  },
+  particles: {
+    name: 'Partículas brillantes',
+    code: `<canvas id="cv" style="width:100%;height:100%;display:block"></canvas>
+<script>
+  const c = document.getElementById('cv'), ctx = c.getContext('2d');
+  const fit = () => { c.width = innerWidth; c.height = innerHeight; };
+  fit(); addEventListener('resize', fit);
+  const pts = Array.from({length:36}, () => ({ x:Math.random()*c.width, y:Math.random()*c.height, r:2+Math.random()*4, v:.5+Math.random()*1.4, a:.3+Math.random()*.7 }));
+  (function loop(){
+    ctx.clearRect(0,0,c.width,c.height);
+    for(const p of pts){
+      p.y += p.v; if(p.y > c.height + 10){ p.y = -10; p.x = Math.random()*c.width; }
+      ctx.fillStyle = 'rgba(167,139,250,'+p.a+')';
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+    }
+    requestAnimationFrame(loop);
+  })();
+</script>`,
+  },
+  frame: {
+    name: 'Marco animado RGB',
+    code: `<style>
+  @keyframes spin { to { filter: hue-rotate(360deg); } }
+  .fr { box-sizing:border-box; width:100%; height:100%; border-radius:18px; border:5px solid #8b5cf6; box-shadow:inset 0 0 24px rgba(139,92,246,.45), 0 0 24px rgba(56,189,248,.45); animation:spin 5s linear infinite; }
+</style>
+<div class="fr"></div>`,
+  },
+};
+
+function renderWidgetPreview() {
+  if (!els.widgetPreviewBox) return;
+  const code = (els.widgetCode?.value || '').trim();
+  els.widgetPreviewBox.replaceChildren();
+  if (code) {
+    els.widgetPreviewBox.appendChild(buildSandboxedWidgetFrame(code));
+  }
+}
+
+els.codePanel?.querySelectorAll('[data-widget-tpl]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tpl = WIDGET_TEMPLATES[btn.dataset.widgetTpl];
+    if (!tpl) return;
+    els.widgetName.value = tpl.name;
+    els.widgetCode.value = tpl.code;
+    renderWidgetPreview();
+  });
+});
+
+els.widgetPreviewBtn?.addEventListener('click', renderWidgetPreview);
+
+els.codeWidgetForm?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = (els.widgetName.value || '').trim() || 'Recurso visual';
+  const code = (els.widgetCode.value || '').trim();
+  if (!code) return;
+  socket?.send({ type: 'widget:add', name, code, width: 30, height: 26, autoSpawn: true, reqId: stage.newReq() });
+  showToast('Recurso visual añadido al directo');
+});
 
 function openPlatformChatConfig(platform) {
   switchSidebarTab('chat');
@@ -792,6 +903,15 @@ function renderQueue() {
       preview.textContent = `Audio: ${item.name}`;
     } else if (item.kind === 'youtube') {
       preview.appendChild(youtubePreview(item));
+    } else if (item.kind === 'widget') {
+      const badge = document.createElement('div');
+      badge.style.padding = '10px';
+      badge.style.textAlign = 'center';
+      badge.style.color = 'var(--text)';
+      badge.style.fontWeight = '600';
+      badge.style.fontSize = '12px';
+      badge.textContent = `</> ${item.name}`;
+      preview.appendChild(badge);
     } else {
       preview.textContent = item.text || item.name;
     }

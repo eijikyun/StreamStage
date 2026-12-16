@@ -69,7 +69,7 @@ const MAX_POINTS_PER_STROKE = 400;
 const MAX_RECENTLY_REMOVED = 40;
 // Bump when the OBS overlay page learns to draw something new, so the studio can ask
 // the streamer to refresh the browser source cache (2 = drawings)
-const OVERLAY_VERSION = 5; // 3 = YouTube, 4 = mirror, 5 = live chat
+const OVERLAY_VERSION = 6; // 3 = YouTube, 4 = mirror, 5 = live chat, 6 = visual code widgets + chat themes
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
@@ -1542,7 +1542,9 @@ export class StreamRoom extends DurableObject<Env> {
             patch.chat.style === 'cards' ||
             patch.chat.style === 'minimal' ||
             patch.chat.style === 'ticker' ||
-            patch.chat.style === 'bubble'
+            patch.chat.style === 'bubble' ||
+            patch.chat.style === 'neon' ||
+            patch.chat.style === 'glass'
               ? patch.chat.style
               : prev.style;
           const position =
@@ -1582,6 +1584,55 @@ export class StreamRoom extends DurableObject<Env> {
         const text = sanitizePlainText(msg.text, 240) || '¡Hola directo! Probando el chat en vivo de StreamTray';
         const color = sanitizeHexColor(String(msg.color ?? ''), '#8b5cf6');
         this.broadcast({ type: 'chat:test', author, text, color, badge: 'MOD' }, ['admin', 'overlay']);
+        break;
+      }
+
+      case 'widget:add': {
+        if (att.role !== 'admin') return;
+        const rawCode = typeof msg.code === 'string' ? msg.code.trim() : '';
+        if (!rawCode || rawCode.length > 16384) {
+          try {
+            ws.send(JSON.stringify({ type: 'notice', message: 'El código del recurso visual debe tener entre 1 y 16 384 caracteres.' }));
+          } catch {}
+          return;
+        }
+        const name = sanitizePlainText(msg.name, 60) || 'Recurso visual';
+        const wPct = clamp(Number(msg.width) || 30, 8, 100);
+        const hPct = clamp(Number(msg.height) || 30, 8, 100);
+        const trayItem: TrayItem = {
+          id: `wdg-${crypto.randomUUID().slice(0, 10)}`,
+          kind: 'widget',
+          name,
+          sender: 'streamer',
+          createdAt: Date.now(),
+          code: rawCode,
+          aspectRatio: wPct / Math.max(1, hPct),
+        };
+        this.tray.set(trayItem.id, trayItem);
+        this.broadcast({ type: 'tray:added', item: trayItem });
+
+        if (msg.autoSpawn !== false) {
+          this.topZ += 1;
+          const stageItem: StageItem = {
+            ...trayItem,
+            id: `st-${crypto.randomUUID().slice(0, 10)}`,
+            x: clamp(50 - wPct / 2, 0, 92),
+            y: clamp(50 - hPct / 2, 0, 92),
+            width: wPct,
+            height: hPct,
+            rotation: 0,
+            zIndex: this.topZ,
+            opacity: 1,
+            volume: 0,
+            muted: true,
+            loop: false,
+            expiresAt: this.settings.defaultDurationSec > 0 ? Date.now() + this.settings.defaultDurationSec * 1000 : null,
+          };
+          this.stage.set(stageItem.id, stageItem);
+          this.broadcast({ type: 'stage:added', item: stageItem, reqId: this.reqIdOf(msg) });
+        }
+        await this.persistState();
+        await this.scheduleNextAlarm();
         break;
       }
 

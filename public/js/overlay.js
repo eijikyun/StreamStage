@@ -1,4 +1,4 @@
-import { RoomSocket, buildDrawingSvg } from '/shared.js';
+import { RoomSocket, buildDrawingSvg, buildSandboxedWidgetFrame } from '/shared.js';
 import { LiveChatWidget } from '/js/chat-widget.js';
 
 const params = new URLSearchParams(location.search);
@@ -72,6 +72,8 @@ function upsert(item) {
       el.appendChild(buildDrawingSvg(item));
     } else if (item.kind === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
       el.appendChild(buildYouTubeFrame(item));
+    } else if (item.kind === 'widget' && item.code) {
+      el.appendChild(buildSandboxedWidgetFrame(item.code));
     }
 
     root.appendChild(el);
@@ -191,7 +193,7 @@ if (roomId && token) {
     token,
     name: 'OBS',
     // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
-    extraParams: { v: 5 },
+    extraParams: { v: 6 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':

@@ -98,7 +98,7 @@ export class LiveChatWidget {
       enabled: Boolean(nextCfg?.enabled),
       platform: nextCfg?.platform === 'youtube' ? 'youtube' : 'twitch',
       channel: String(nextCfg?.channel || '').trim(),
-      style: ['cards', 'minimal', 'ticker', 'bubble'].includes(nextCfg?.style) ? nextCfg.style : 'cards',
+      style: ['cards', 'minimal', 'ticker', 'bubble', 'neon', 'glass'].includes(nextCfg?.style) ? nextCfg.style : 'cards',
       position: ['bottom-left', 'bottom-right', 'top-left', 'top-right', 'bottom-bar'].includes(nextCfg?.position)
         ? nextCfg.position
         : 'bottom-left',

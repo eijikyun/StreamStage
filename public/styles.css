@@ -564,14 +564,14 @@ button, input, select {
 .sidebar-tabs {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  flex-wrap: nowrap;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .sidebar-tabs .btn-sm {
   height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 7px;
+  font-size: 11.5px;
 }
 
 .platform-pill {
@@ -1492,4 +1492,160 @@ button, input, select {
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 999px;
   padding: 4px 9px;
+}
+
+/* Sandboxed visual code widget frame */
+.stage-item .widget-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+  pointer-events: none;
+  background: transparent;
+}
+
+/* Additional chat preview styles in Studio */
+.stage-canvas .st-chat-style-neon .st-chat-msg {
+  background: rgba(5, 5, 8, 0.92);
+  border: 1.5px solid var(--chat-accent, #a78bfa);
+  border-radius: 7px;
+  padding: 5px 8px;
+  box-shadow: 0 0 10px rgba(167, 139, 250, 0.35);
+}
+.stage-canvas .st-chat-style-glass .st-chat-msg {
+  background: rgba(255, 255, 255, 0.88);
+  color: #111827;
+  border: 1px solid rgba(255, 255, 255, 0.75);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.stage-canvas .st-chat-style-glass .st-chat-author::after {
+  color: rgba(17, 24, 39, 0.55);
+}
+
+/* Chat theme miniature cards */
+.chat-theme-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.chat-theme-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-strong);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s, background 0.14s, transform 0.12s;
+}
+.chat-theme-card:hover {
+  border-color: var(--text);
+}
+.chat-theme-card.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.chat-theme-thumb {
+  height: 46px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #1b1e2b 0%, #0f111a 100%);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  overflow: hidden;
+}
+.chat-theme-name {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.mini-msg {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9px;
+  line-height: 1.2;
+  color: #f4f4f5;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.mini-msg b {
+  color: #a78bfa;
+  font-weight: 700;
+}
+.mini-cards {
+  background: rgba(12, 14, 20, 0.9);
+  border-left: 2.5px solid #a78bfa;
+  border-radius: 4px;
+  padding: 3px 5px;
+}
+.mini-minimal {
+  background: transparent;
+  padding: 1px 2px;
+  text-shadow: 0 1px 3px #000;
+}
+.mini-bubble {
+  background: rgba(31, 41, 55, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 999px;
+  padding: 3px 7px;
+  width: fit-content;
+}
+.mini-ticker {
+  background: rgba(12, 14, 20, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 2px 6px;
+  font-size: 8.5px;
+}
+.mini-neon {
+  background: #050508;
+  border: 1px solid #a78bfa;
+  border-radius: 5px;
+  padding: 3px 5px;
+  box-shadow: 0 0 8px rgba(167, 139, 250, 0.5);
+}
+.mini-glass {
+  background: rgba(255, 255, 255, 0.9);
+  color: #111827;
+  border-radius: 5px;
+  padding: 3px 6px;
+}
+.mini-glass b {
+  color: #5b4bff;
+}
+
+/* Visual Code Widget Panel */
+.code-editor {
+  width: 100%;
+  min-height: 130px;
+  resize: vertical;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.45;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg);
+  color: var(--text);
+}
+.code-preview-box {
+  position: relative;
+  width: 100%;
+  height: 120px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: repeating-conic-gradient(rgba(128, 128, 128, 0.12) 0% 25%, transparent 0% 50%) 50% / 14px 14px;
+  overflow: hidden;
+}
+.code-preview-box iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
 }

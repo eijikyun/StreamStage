@@ -124,6 +124,9 @@
             <button id="tabChatBtn" class="btn btn-ghost btn-sm" type="button">
               Chat
             </button>
+            <button id="tabCodeBtn" class="btn btn-ghost btn-sm" type="button">
+              Código
+            </button>
           </div>
           <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="display: none; height: 28px; padding: 0 8px; font-size: 12px">
             Vaciar
@@ -232,26 +235,59 @@
               />
             </div>
 
-            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-              <div>
-                <label class="field-label" for="chatStyle">Diseño</label>
-                <select id="chatStyle" class="input" style="height: 34px; font-size: 12px">
-                  <option value="cards">Tarjetas</option>
-                  <option value="minimal">Minimalista</option>
-                  <option value="bubble">Burbujas</option>
-                  <option value="ticker">Cinta horizontal</option>
-                </select>
+            <div>
+              <label class="field-label">Tema visual del chat</label>
+              <input id="chatStyle" type="hidden" value="cards" />
+              <div id="chatThemeGrid" class="chat-theme-grid">
+                <button type="button" class="chat-theme-card active" data-chat-style="cards">
+                  <div class="chat-theme-thumb">
+                    <div class="mini-msg mini-cards"><b>Mod:</b> ¡Buena jugada!</div>
+                  </div>
+                  <span class="chat-theme-name">Tarjetas</span>
+                </button>
+                <button type="button" class="chat-theme-card" data-chat-style="minimal">
+                  <div class="chat-theme-thumb">
+                    <div class="mini-msg mini-minimal"><b>Mod:</b> ¡Buena jugada!</div>
+                  </div>
+                  <span class="chat-theme-name">Minimalista</span>
+                </button>
+                <button type="button" class="chat-theme-card" data-chat-style="bubble">
+                  <div class="chat-theme-thumb">
+                    <div class="mini-msg mini-bubble"><b>Mod:</b> ¡Buena jugada!</div>
+                  </div>
+                  <span class="chat-theme-name">Burbujas</span>
+                </button>
+                <button type="button" class="chat-theme-card" data-chat-style="ticker">
+                  <div class="chat-theme-thumb" style="flex-direction: row; align-items: center">
+                    <div class="mini-msg mini-ticker"><b>Mod:</b> GG</div>
+                    <div class="mini-msg mini-ticker"><b>Ana:</b> 🔥</div>
+                  </div>
+                  <span class="chat-theme-name">Cinta</span>
+                </button>
+                <button type="button" class="chat-theme-card" data-chat-style="neon">
+                  <div class="chat-theme-thumb">
+                    <div class="mini-msg mini-neon"><b>Mod:</b> ¡Buena jugada!</div>
+                  </div>
+                  <span class="chat-theme-name">Neón</span>
+                </button>
+                <button type="button" class="chat-theme-card" data-chat-style="glass">
+                  <div class="chat-theme-thumb" style="background: linear-gradient(135deg, #6366f1 0%, #38bdf8 100%)">
+                    <div class="mini-msg mini-glass"><b>Mod:</b> ¡Buena jugada!</div>
+                  </div>
+                  <span class="chat-theme-name">Cristal claro</span>
+                </button>
               </div>
-              <div>
-                <label class="field-label" for="chatPosition">Posición</label>
-                <select id="chatPosition" class="input" style="height: 34px; font-size: 12px">
-                  <option value="bottom-left">Abajo izquierda</option>
-                  <option value="bottom-right">Abajo derecha</option>
-                  <option value="top-left">Arriba izquierda</option>
-                  <option value="top-right">Arriba derecha</option>
-                  <option value="bottom-bar">Barra inferior</option>
-                </select>
-              </div>
+            </div>
+
+            <div>
+              <label class="field-label" for="chatPosition">Posición</label>
+              <select id="chatPosition" class="input" style="height: 34px; font-size: 12.5px">
+                <option value="bottom-left">Abajo izquierda</option>
+                <option value="bottom-right">Abajo derecha</option>
+                <option value="top-left">Arriba izquierda</option>
+                <option value="top-right">Arriba derecha</option>
+                <option value="bottom-bar">Barra inferior</option>
+              </select>
             </div>
 
             <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
@@ -289,6 +325,47 @@
             <div style="display: flex; gap: 8px">
               <button class="btn btn-primary" type="submit" style="flex: 1">Guardar chat</button>
               <button id="chatTestBtn" class="btn btn-ghost" type="button">Probar</button>
+            </div>
+          </form>
+        </div>
+
+        <!-- Isolated Visual Code Widget Panel -->
+        <div id="codePanel" style="display: none; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto">
+          <form id="codeWidgetForm" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+            <p style="margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45">
+              Crea recursos visuales con HTML, CSS, SVG o Canvas. Se ejecutan en un entorno totalmente aislado, sin acceso a red ni a tu cuenta.
+            </p>
+
+            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <button type="button" class="btn btn-ghost btn-sm" data-widget-tpl="clock">Reloj neón</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-widget-tpl="particles">Partículas</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-widget-tpl="frame">Marco RGB</button>
+            </div>
+
+            <div>
+              <label class="field-label" for="widgetName">Nombre del recurso</label>
+              <input id="widgetName" class="input" maxlength="60" placeholder="Ej. Reloj del directo" required style="height: 34px; font-size: 12.5px" />
+            </div>
+
+            <div>
+              <label class="field-label" for="widgetCode">Código visual (HTML / CSS / JS aislado)</label>
+              <textarea
+                id="widgetCode"
+                class="code-editor"
+                maxlength="16384"
+                placeholder="<style>...</style><div>...</div><script>...</script>"
+                required
+              ></textarea>
+            </div>
+
+            <div>
+              <label class="field-label">Vista previa aislada</label>
+              <div id="widgetPreviewBox" class="code-preview-box"></div>
+            </div>
+
+            <div style="display: flex; gap: 8px">
+              <button id="widgetPreviewBtn" class="btn btn-ghost" type="button">Previsualizar</button>
+              <button class="btn btn-primary" type="submit" style="flex: 1">Añadir al directo</button>
             </div>
           </form>
         </div>

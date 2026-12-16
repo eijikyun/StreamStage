@@ -48,7 +48,7 @@ export interface UserRoomSummary {
 
 export type Role = 'admin' | 'mod' | 'overlay';
 export type ModLevel = 'modbeginner' | 'modmedium' | 'modexpert';
-export type MediaKind = 'image' | 'video' | 'audio' | 'text' | 'drawing' | 'youtube';
+export type MediaKind = 'image' | 'video' | 'audio' | 'text' | 'drawing' | 'youtube' | 'widget';
 
 export interface ModEntry {
   email: string;
@@ -68,7 +68,7 @@ export interface RoomTokens {
 export type AuthVia = 'owner' | 'dock' | 'legacy' | 'token';
 
 export type ChatPlatform = 'twitch' | 'youtube';
-export type ChatStyle = 'cards' | 'minimal' | 'ticker' | 'bubble';
+export type ChatStyle = 'cards' | 'minimal' | 'ticker' | 'bubble' | 'neon' | 'glass';
 export type ChatPosition = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'bottom-bar';
 
 export interface ChatWidgetConfig {
@@ -118,6 +118,8 @@ export interface TrayItem {
   // YouTube by link (played by YouTube's embedded player in OBS, nothing stored)
   videoId?: string;
   startSec?: number;
+  // Sandboxed visual code widget (HTML/CSS/SVG/JS isolated inside sandbox="allow-scripts" iframe)
+  code?: string;
 }
 
 export interface StageItem extends TrayItem {

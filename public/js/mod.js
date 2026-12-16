@@ -224,6 +224,8 @@ function renderTray() {
       preview.textContent = `Audio: ${item.name}`;
     } else if (item.kind === 'youtube') {
       preview.appendChild(youtubePreview(item));
+    } else if (item.kind === 'widget') {
+      preview.textContent = `</> ${item.name}`;
     } else {
       preview.textContent = item.text || item.name;
     }

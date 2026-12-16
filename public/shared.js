@@ -70,6 +70,27 @@ export function showToast(msg, ms = 2200) {
   el._timer = setTimeout(() => el.classList.remove('show'), ms);
 }
 
+/**
+ * Build a strictly isolated iframe for purely visual HTML/CSS/SVG/Canvas code widgets.
+ * - Opaque origin (sandbox="allow-scripts" WITHOUT allow-same-origin) blocks cookies, storage, and parent DOM.
+ * - Inner CSP blocks ALL network requests (fetch, XHR, WebSocket, external images/scripts).
+ */
+export function buildSandboxedWidgetFrame(code) {
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-scripts');
+  frame.referrerPolicy = 'no-referrer';
+  frame.className = 'widget-frame';
+  frame.title = 'Recurso visual aislado';
+  frame.srcdoc =
+    '<!doctype html><html><head><meta charset="utf-8" />' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data:; font-src data:;" />' +
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:system-ui,-apple-system,sans-serif;}</style>' +
+    '</head><body>' +
+    String(code || '') +
+    '</body></html>';
+  return frame;
+}
+
 export function copyText(text, label = 'Enlace copiado') {
   navigator.clipboard.writeText(text).then(
     () => showToast(label),
@@ -1262,6 +1283,8 @@ export class InteractiveStage {
         });
       } else if (item.kind === 'drawing') {
         node.appendChild(buildDrawingSvg(item));
+      } else if (item.kind === 'widget' && item.code) {
+        node.appendChild(buildSandboxedWidgetFrame(item.code));
       } else if (item.kind === 'youtube') {
         // Board shows the real video muted (sound only from OBS) plus play/pause controls
         const preview = youtubePreview(item);

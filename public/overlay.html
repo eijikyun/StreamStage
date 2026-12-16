@@ -36,12 +36,14 @@
         transform: scaleX(-1);
       }
 
-      .obs-item .yt-frame {
+      .obs-item .yt-frame,
+      .obs-item .widget-frame {
         width: 100%;
         height: 100%;
         border: 0;
         display: block;
         pointer-events: none;
+        background: transparent;
       }
 
       .obs-item .drawing-svg {
@@ -239,6 +241,28 @@
         border: 1px solid rgba(255, 255, 255, 0.12);
         border-radius: 999px;
         padding: 0.45em 0.9em;
+      }
+      .st-chat-style-neon .st-chat-msg {
+        background: rgba(5, 5, 8, 0.9);
+        border: 1.5px solid var(--chat-accent, #a78bfa);
+        border-radius: 10px;
+        padding: 0.52em 0.85em;
+        box-shadow: 0 0 14px color-mix(in srgb, var(--chat-accent, #a78bfa) 42%, transparent);
+      }
+      .st-chat-style-glass .st-chat-msg {
+        background: rgba(255, 255, 255, 0.86);
+        backdrop-filter: blur(12px);
+        color: #111827;
+        border: 1px solid rgba(255, 255, 255, 0.7);
+        border-radius: 12px;
+        padding: 0.55em 0.85em;
+        box-shadow: 0 8px 22px rgba(0, 0, 0, 0.16);
+      }
+      .st-chat-style-glass .st-chat-author::after {
+        color: rgba(17, 24, 39, 0.55);
+      }
+      .st-chat-style-glass .st-chat-badge {
+        color: #ffffff;
       }
       @keyframes chatIn {
         from { opacity: 0; transform: translateY(8px); }
