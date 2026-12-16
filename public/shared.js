@@ -1411,7 +1411,7 @@ export class InteractiveStage {
   }
 
   syncHandles(node, show) {
-    const existing = node.querySelectorAll('.handle-resize, .handle-rotate, .handle-delete');
+    const existing = node.querySelectorAll('.handle-resize, .handle-edge, .handle-rotate, .handle-delete');
     if (!show) {
       existing.forEach((el) => el.remove());
       return;
@@ -1424,7 +1424,9 @@ export class InteractiveStage {
     del.type = 'button';
     del.className = 'handle-delete';
     del.title = 'Quitar del directo';
-    del.textContent = '×';
+    del.setAttribute('aria-label', 'Quitar del directo');
+    del.innerHTML =
+      '<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
     del.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
       this.removeWithHistory(id);
@@ -1432,7 +1434,7 @@ export class InteractiveStage {
 
     const resize = document.createElement('div');
     resize.className = 'handle-resize';
-    resize.title = 'Redimensionar';
+    resize.title = 'Redimensionar proporcionalmente';
     this.attachResize(resize, id);
 
     const rotate = document.createElement('div');
@@ -1440,7 +1442,20 @@ export class InteractiveStage {
     rotate.title = 'Rotar';
     this.attachRotate(rotate, id);
 
-    node.append(del, resize, rotate);
+    const edges = [
+      ['e', 'Estirar ancho'],
+      ['w', 'Estirar ancho'],
+      ['n', 'Estirar alto'],
+      ['s', 'Estirar alto'],
+    ].map(([dir, tip]) => {
+      const h = document.createElement('div');
+      h.className = `handle-edge edge-${dir}`;
+      h.title = tip;
+      this.attachEdgeResize(h, id, dir);
+      return h;
+    });
+
+    node.append(del, resize, rotate, ...edges);
   }
 
   emitThrottled(id, patch, commit = false) {
@@ -1453,7 +1468,7 @@ export class InteractiveStage {
   attachItemInteractions(node, id) {
     node.addEventListener('pointerdown', (e) => {
       if (!this.canEdit) return;
-      if (e.target.closest('.handle-resize, .handle-rotate, .handle-delete')) return;
+      if (e.target.closest('.handle-resize, .handle-edge, .handle-rotate, .handle-delete')) return;
       e.stopPropagation();
       e.preventDefault();
 
@@ -1491,6 +1506,64 @@ export class InteractiveStage {
         try { node.releasePointerCapture(ev.pointerId); } catch {}
         this.draggingId = null;
         this.onUpdate?.(id, { x: item.x, y: item.y }, true);
+        this.recordUpdate(id, before);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  attachEdgeResize(handle, id, dir) {
+    handle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const item = this.items.get(id);
+      const node = this.nodes.get(id);
+      if (!item || !node) return;
+
+      this.draggingId = id;
+      const rect = this.canvasEl.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = item.x;
+      const origY = item.y;
+      const origW = item.width;
+      const origH = item.height;
+      const before = this.snapshot(item);
+
+      const onMove = (ev) => {
+        const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+        const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+
+        if (dir === 'e') {
+          item.width = Math.max(4, Math.min(120, origW + dxPct));
+        } else if (dir === 'w') {
+          const nextW = Math.max(4, Math.min(120, origW - dxPct));
+          item.x = origX + (origW - nextW);
+          item.width = nextW;
+        } else if (dir === 's') {
+          item.height = Math.max(4, Math.min(120, origH + dyPct));
+        } else if (dir === 'n') {
+          const nextH = Math.max(4, Math.min(120, origH - dyPct));
+          item.y = origY + (origH - nextH);
+          item.height = nextH;
+        }
+
+        node.style.left = `${item.x}%`;
+        node.style.top = `${item.y}%`;
+        node.style.width = `${item.width}%`;
+        node.style.height = `${item.height}%`;
+        this.emitThrottled(id, { x: item.x, y: item.y, width: item.width, height: item.height }, false);
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        this.draggingId = null;
+        this.onUpdate?.(id, { x: item.x, y: item.y, width: item.width, height: item.height }, true);
         this.recordUpdate(id, before);
       };
 
@@ -1547,6 +1620,64 @@ export class InteractiveStage {
     });
   }
 
+  attachEdgeResize(handle, id, dir) {
+    handle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const item = this.items.get(id);
+      const node = this.nodes.get(id);
+      if (!item || !node) return;
+
+      this.draggingId = id;
+      const rect = this.canvasEl.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = item.x;
+      const origY = item.y;
+      const origW = item.width;
+      const origH = item.height;
+      const before = this.snapshot(item);
+
+      const onMove = (ev) => {
+        const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+        const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+
+        if (dir === 'e') {
+          item.width = Math.max(4, Math.min(120, origW + dxPct));
+        } else if (dir === 'w') {
+          const nextW = Math.max(4, Math.min(120, origW - dxPct));
+          item.x = origX + (origW - nextW);
+          item.width = nextW;
+        } else if (dir === 's') {
+          item.height = Math.max(4, Math.min(120, origH + dyPct));
+        } else if (dir === 'n') {
+          const nextH = Math.max(4, Math.min(120, origH - dyPct));
+          item.y = origY + (origH - nextH);
+          item.height = nextH;
+        }
+
+        node.style.left = `${item.x}%`;
+        node.style.top = `${item.y}%`;
+        node.style.width = `${item.width}%`;
+        node.style.height = `${item.height}%`;
+        this.emitThrottled(id, { x: item.x, y: item.y, width: item.width, height: item.height }, false);
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        this.draggingId = null;
+        this.onUpdate?.(id, { x: item.x, y: item.y, width: item.width, height: item.height }, true);
+        this.recordUpdate(id, before);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
   attachRotate(handle, id) {
     handle.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -1574,6 +1705,64 @@ export class InteractiveStage {
         window.removeEventListener('pointercancel', onUp);
         this.draggingId = null;
         this.onUpdate?.(id, { rotation: item.rotation }, true);
+        this.recordUpdate(id, before);
+      };
+
+      window.addEventListener('pointermove', onMove);
+      window.addEventListener('pointerup', onUp);
+      window.addEventListener('pointercancel', onUp);
+    });
+  }
+
+  attachEdgeResize(handle, id, dir) {
+    handle.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const item = this.items.get(id);
+      const node = this.nodes.get(id);
+      if (!item || !node) return;
+
+      this.draggingId = id;
+      const rect = this.canvasEl.getBoundingClientRect();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const origX = item.x;
+      const origY = item.y;
+      const origW = item.width;
+      const origH = item.height;
+      const before = this.snapshot(item);
+
+      const onMove = (ev) => {
+        const dxPct = ((ev.clientX - startX) / rect.width) * 100;
+        const dyPct = ((ev.clientY - startY) / rect.height) * 100;
+
+        if (dir === 'e') {
+          item.width = Math.max(4, Math.min(120, origW + dxPct));
+        } else if (dir === 'w') {
+          const nextW = Math.max(4, Math.min(120, origW - dxPct));
+          item.x = origX + (origW - nextW);
+          item.width = nextW;
+        } else if (dir === 's') {
+          item.height = Math.max(4, Math.min(120, origH + dyPct));
+        } else if (dir === 'n') {
+          const nextH = Math.max(4, Math.min(120, origH - dyPct));
+          item.y = origY + (origH - nextH);
+          item.height = nextH;
+        }
+
+        node.style.left = `${item.x}%`;
+        node.style.top = `${item.y}%`;
+        node.style.width = `${item.width}%`;
+        node.style.height = `${item.height}%`;
+        this.emitThrottled(id, { x: item.x, y: item.y, width: item.width, height: item.height }, false);
+      };
+
+      const onUp = () => {
+        window.removeEventListener('pointermove', onMove);
+        window.removeEventListener('pointerup', onUp);
+        window.removeEventListener('pointercancel', onUp);
+        this.draggingId = null;
+        this.onUpdate?.(id, { x: item.x, y: item.y, width: item.width, height: item.height }, true);
         this.recordUpdate(id, before);
       };
 
