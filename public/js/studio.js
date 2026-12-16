@@ -54,6 +54,10 @@ const els = {
   roomTitle: document.getElementById('roomTitle'),
   obsStatus: document.getElementById('obsStatus'),
   obsStatusText: document.getElementById('obsStatusText'),
+  twitchStatusBtn: document.getElementById('twitchStatusBtn'),
+  twitchStatusText: document.getElementById('twitchStatusText'),
+  youtubeStatusBtn: document.getElementById('youtubeStatusBtn'),
+  youtubeStatusText: document.getElementById('youtubeStatusText'),
   modPresence: document.getElementById('modPresence'),
   allowModsToggle: document.getElementById('allowModsToggle'),
   camGuideBtn: document.getElementById('camGuideBtn'),
@@ -321,7 +325,22 @@ function renderTray() {
   els.trayList.append(frag);
 }
 
-const chatPreview = new LiveChatWidget(els.stageCanvas);
+function updatePlatformStatus({ platform, state } = {}) {
+  if (els.twitchStatusBtn && els.twitchStatusText) {
+    const twConn = platform === 'twitch' && state === 'connected';
+    const twWait = platform === 'twitch' && state === 'connecting';
+    els.twitchStatusBtn.className = 'platform-pill' + (twConn ? ' connected' : twWait ? ' connecting' : '');
+    els.twitchStatusText.textContent = twConn ? 'Twitch conectado' : twWait ? 'Conectando...' : 'Twitch';
+  }
+  if (els.youtubeStatusBtn && els.youtubeStatusText) {
+    const ytConn = platform === 'youtube' && state === 'connected';
+    const ytWait = platform === 'youtube' && state === 'connecting';
+    els.youtubeStatusBtn.className = 'platform-pill' + (ytConn ? ' connected' : ytWait ? ' connecting' : '');
+    els.youtubeStatusText.textContent = ytConn ? 'YouTube conectado' : ytWait ? 'Conectando...' : 'YouTube';
+  }
+}
+
+const chatPreview = new LiveChatWidget(els.stageCanvas, { onStatus: updatePlatformStatus });
 
 function applySettingsUI() {
   els.allowModsToggle.checked = Boolean(settings.allowModsLive);
@@ -672,6 +691,21 @@ els.tabTrayBtn.onclick = () => switchSidebarTab('tray');
 els.tabQueueBtn.onclick = () => switchSidebarTab('queue');
 els.tabAlertsBtn.onclick = () => switchSidebarTab('alerts');
 if (els.tabChatBtn) els.tabChatBtn.onclick = () => switchSidebarTab('chat');
+
+function openPlatformChatConfig(platform) {
+  switchSidebarTab('chat');
+  if (els.chatPlatform) {
+    els.chatPlatform.value = platform;
+    els.chatChannel.placeholder =
+      platform === 'youtube'
+        ? 'URL del directo o ID de YouTube (11 caracteres)'
+        : 'Ej. elrubius (usuario de Twitch)';
+  }
+  els.chatChannel?.focus();
+}
+
+els.twitchStatusBtn?.addEventListener('click', () => openPlatformChatConfig('twitch'));
+els.youtubeStatusBtn?.addEventListener('click', () => openPlatformChatConfig('youtube'));
 
 function collectChatSettings() {
   return {

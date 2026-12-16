@@ -21,6 +21,20 @@
           <span class="status-dot"></span>
           <span id="obsStatusText">OBS desconectado</span>
         </span>
+        <button id="twitchStatusBtn" class="platform-pill" type="button" title="Conectar chat de Twitch">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="#9146FF" aria-hidden="true">
+            <path d="M4.3 3L3 6.3v13.4h4.5V22h2.7l2.3-2.3h3.6L21 14.8V3H4.3zm14.9 10.9-2.8 2.8h-4.5l-2.4 2.4v-2.4H6.1V4.8h13.1v9.1zM15.4 7.7h1.8v5h-1.8v-5zm-4.5 0h1.8v5h-1.8v-5z" />
+          </svg>
+          <span class="p-dot"></span>
+          <span id="twitchStatusText">Twitch</span>
+        </button>
+        <button id="youtubeStatusBtn" class="platform-pill" type="button" title="Conectar chat de YouTube Live">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="#FF0000" aria-hidden="true">
+            <path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.4 31.4 0 0 0 0 12a31.4 31.4 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.4 31.4 0 0 0 24 12a31.4 31.4 0 0 0-.5-5.8zM9.6 15.6V8.4l6.3 3.6-6.3 3.6z" />
+          </svg>
+          <span class="p-dot"></span>
+          <span id="youtubeStatusText">YouTube</span>
+        </button>
       </div>
 
       <div class="topbar-right">
@@ -97,7 +111,7 @@
 
       <aside class="sidebar">
         <div class="sidebar-header">
-          <div style="display: inline-flex; gap: 4px; flex-wrap: wrap">
+          <div class="sidebar-tabs">
             <button id="tabTrayBtn" class="btn btn-primary btn-sm" type="button">
               Bandeja <span id="trayCount" style="opacity: 0.8; margin-left: 2px">0</span>
             </button>
@@ -111,7 +125,7 @@
               Chat
             </button>
           </div>
-          <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="display: none">
+          <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="display: none; height: 28px; padding: 0 8px; font-size: 12px">
             Vaciar
           </button>
         </div>

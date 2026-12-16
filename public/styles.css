@@ -551,13 +551,73 @@ button, input, select {
 }
 
 .sidebar-header {
-  height: 48px;
-  padding: 0 16px;
+  min-height: 48px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sidebar-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-wrap: nowrap;
+}
+
+.sidebar-tabs .btn-sm {
+  height: 28px;
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.platform-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  white-space: nowrap;
+}
+
+.platform-pill:hover {
+  color: var(--text);
+  border-color: var(--text);
+}
+
+.platform-pill .p-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+  display: none;
+}
+
+.platform-pill.connected {
+  color: var(--emerald);
+  border-color: var(--emerald);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.platform-pill.connected .p-dot {
+  display: inline-block;
+  background: var(--emerald);
+}
+
+.platform-pill.connecting {
+  color: var(--amber);
+  border-color: var(--amber);
 }
 
 .sidebar-title {

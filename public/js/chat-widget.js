@@ -63,8 +63,9 @@ function parseTwitchPrivmsg(line) {
 }
 
 export class LiveChatWidget {
-  constructor(mountEl) {
+  constructor(mountEl, { onStatus } = {}) {
     this.mountEl = mountEl;
+    this.onStatus = onStatus || null;
     this.el = document.createElement('div');
     this.el.className = 'st-chat-layer';
     this.el.setAttribute('aria-live', 'polite');
@@ -221,6 +222,7 @@ export class LiveChatWidget {
 
     const open = () => {
       if (this.connKey !== expectedKey) return;
+      this.onStatus?.({ platform: 'twitch', state: 'connecting' });
       const ws = new WebSocket('wss://irc-ws.chat.twitch.tv:443');
       this.twitchWs = ws;
 
@@ -230,6 +232,7 @@ export class LiveChatWidget {
         ws.send('PASS SCHMOOPIIE');
         ws.send(`NICK ${nick}`);
         ws.send(`JOIN #${clean}`);
+        this.onStatus?.({ platform: 'twitch', state: 'connected' });
       });
 
       ws.addEventListener('message', (ev) => {
@@ -247,6 +250,7 @@ export class LiveChatWidget {
 
       ws.addEventListener('close', () => {
         if (this.connKey === expectedKey && this.config.enabled) {
+          this.onStatus?.({ platform: 'twitch', state: 'offline' });
           this.twitchReconnectTimer = setTimeout(open, 4000);
         }
       });
@@ -263,6 +267,7 @@ export class LiveChatWidget {
 
     const poll = async () => {
       if (this.connKey !== expectedKey || !this.config.enabled) return;
+      if (!this.ytCont) this.onStatus?.({ platform: 'youtube', state: 'connecting' });
       let delay = 4000;
       try {
         const qs = new URLSearchParams({ v: videoId });
@@ -274,6 +279,7 @@ export class LiveChatWidget {
         const data = await res.json().catch(() => ({}));
         if (this.connKey !== expectedKey || !this.config.enabled) return;
         if (data.live) {
+          this.onStatus?.({ platform: 'youtube', state: 'connected' });
           if (data.continuation) this.ytCont = data.continuation;
           if (data.apiKey) this.ytKey = data.apiKey;
           delay = Number(data.pollMs) || 3500;
@@ -281,9 +287,11 @@ export class LiveChatWidget {
             this.pushMessage(m);
           }
         } else {
+          this.onStatus?.({ platform: 'youtube', state: 'offline' });
           delay = 10000;
         }
       } catch {
+        this.onStatus?.({ platform: 'youtube', state: 'offline' });
         delay = 8000;
       }
       if (this.connKey === expectedKey && this.config.enabled) {
@@ -296,6 +304,7 @@ export class LiveChatWidget {
 
   disconnect() {
     this.connKey = '';
+    this.onStatus?.({ platform: null, state: 'idle' });
     clearTimeout(this.twitchReconnectTimer);
     this.twitchReconnectTimer = null;
     if (this.twitchWs) {
