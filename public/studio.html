@@ -111,29 +111,58 @@
 
       <aside class="sidebar">
         <div class="sidebar-header">
-          <div class="sidebar-tabs">
-            <button id="tabTrayBtn" class="btn btn-primary btn-sm" type="button">
-              Bandeja <span id="trayCount" style="opacity: 0.8; margin-left: 2px">0</span>
+          <div class="sidebar-tabs" role="tablist" aria-label="Paneles del estudio">
+            <button id="tabTrayBtn" class="sidebar-tab active" type="button" role="tab" aria-selected="true" title="Bandeja de archivos y memes">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+                <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+              </svg>
+              <span>Bandeja</span>
+              <span id="trayCount" class="tab-badge" data-zero="true">0</span>
             </button>
-            <button id="tabQueueBtn" class="btn btn-ghost btn-sm" type="button">
-              Cola <span id="queueCount" style="opacity: 0.8; margin-left: 2px">0</span>
+
+            <button id="tabQueueBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Cola de aprobación de moderadores">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                <path d="m9 12 2 2 4-4" />
+              </svg>
+              <span>Cola</span>
+              <span id="queueCount" class="tab-badge" data-zero="true">0</span>
             </button>
-            <button id="tabAlertsBtn" class="btn btn-ghost btn-sm" type="button">
-              Alertas <span id="alertCount" style="opacity: 0.7; margin-left: 2px">0</span>
+
+            <button id="tabAlertsBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Alertas programadas">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span>Alertas</span>
+              <span id="alertCount" class="tab-badge" data-zero="true">0</span>
             </button>
-            <button id="tabChatBtn" class="btn btn-ghost btn-sm" type="button">
-              Chat
+
+            <button id="tabChatBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Chat en directo de Twitch o YouTube">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>Chat</span>
             </button>
-            <button id="tabCodeBtn" class="btn btn-ghost btn-sm" type="button">
-              Código
+
+            <button id="tabCodeBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Recursos visuales con código aislado">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+              <span>Código</span>
             </button>
           </div>
-          <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="display: none; height: 28px; padding: 0 8px; font-size: 12px">
-            Vaciar
-          </button>
         </div>
 
         <div id="trayPanel" style="display: flex; flex-direction: column; flex: 1; min-height: 0">
+          <div id="trayToolbar" class="tray-toolbar" style="display: none">
+            <span>Elementos listos</span>
+            <button id="clearTrayBtn" class="btn btn-ghost btn-sm" type="button" style="height: 24px; padding: 0 8px; font-size: 11.5px">
+              Vaciar bandeja
+            </button>
+          </div>
           <div id="trayList" class="tray-list">
             <div class="empty-state">
               Sin elementos en bandeja.<br />

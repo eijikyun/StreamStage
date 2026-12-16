@@ -69,6 +69,7 @@ const els = {
   defaultDuration: document.getElementById('defaultDuration'),
   trayList: document.getElementById('trayList'),
   trayCount: document.getElementById('trayCount'),
+  trayToolbar: document.getElementById('trayToolbar'),
   clearTrayBtn: document.getElementById('clearTrayBtn'),
   tabTrayBtn: document.getElementById('tabTrayBtn'),
   tabQueueBtn: document.getElementById('tabQueueBtn'),
@@ -251,9 +252,16 @@ function renderSelectionBar(item) {
   els.selectionControls.append(delBtn);
 }
 
+function setTabCount(el, count) {
+  if (!el) return;
+  el.textContent = String(count);
+  el.dataset.zero = count > 0 ? 'false' : 'true';
+}
+
 function renderTray() {
   const list = Array.from(tray.values()).reverse();
-  els.trayCount.textContent = String(list.length);
+  setTabCount(els.trayCount, list.length);
+  if (els.trayToolbar) els.trayToolbar.style.display = list.length ? 'flex' : 'none';
   els.clearTrayBtn.style.display = list.length ? 'inline-flex' : 'none';
   els.trayList.innerHTML = '';
 
@@ -461,8 +469,8 @@ if (await initAuth()) {
           queue = new Map((msg.queue || []).map((i) => [i.id, i]));
           alerts = new Map((msg.alerts || []).map((a) => [a.id, a]));
           allowedMods = msg.allowedMods || [];
-          els.trayCount.textContent = String(tray.size);
-          els.queueCount.textContent = String(queue.size);
+          setTabCount(els.trayCount, tray.size);
+          setTabCount(els.queueCount, queue.size);
           renderAlerts();
           renderAllowedMods();
           updatePresence(msg.presence || { admins: 1, mods: 0, overlays: 0 });
@@ -703,12 +711,20 @@ function switchSidebarTab(tab) {
   els.alertsPanel.style.display = isAlerts ? 'flex' : 'none';
   if (els.chatPanel) els.chatPanel.style.display = isChat ? 'flex' : 'none';
   if (els.codePanel) els.codePanel.style.display = isCode ? 'flex' : 'none';
-  els.tabTrayBtn.className = isTray ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-  els.tabQueueBtn.className = isQueue ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-  els.tabAlertsBtn.className = isAlerts ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-  if (els.tabChatBtn) els.tabChatBtn.className = isChat ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-  if (els.tabCodeBtn) els.tabCodeBtn.className = isCode ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
-  els.clearTrayBtn.style.display = isTray && tray.size > 0 ? 'inline-flex' : 'none';
+  els.tabTrayBtn.classList.toggle('active', isTray);
+  els.tabTrayBtn.setAttribute('aria-selected', String(isTray));
+  els.tabQueueBtn.classList.toggle('active', isQueue);
+  els.tabQueueBtn.setAttribute('aria-selected', String(isQueue));
+  els.tabAlertsBtn.classList.toggle('active', isAlerts);
+  els.tabAlertsBtn.setAttribute('aria-selected', String(isAlerts));
+  if (els.tabChatBtn) {
+    els.tabChatBtn.classList.toggle('active', isChat);
+    els.tabChatBtn.setAttribute('aria-selected', String(isChat));
+  }
+  if (els.tabCodeBtn) {
+    els.tabCodeBtn.classList.toggle('active', isCode);
+    els.tabCodeBtn.setAttribute('aria-selected', String(isCode));
+  }
 }
 
 els.tabTrayBtn.onclick = () => switchSidebarTab('tray');
@@ -868,7 +884,7 @@ els.chatTestBtn?.addEventListener('click', () => {
 
 function renderQueue() {
   const list = Array.from(queue.values()).reverse();
-  els.queueCount.textContent = String(list.length);
+  setTabCount(els.queueCount, list.length);
   els.queueList.innerHTML = '';
 
   if (!list.length) {
@@ -961,7 +977,7 @@ function formatCountdown(ms) {
 
 function renderAlerts() {
   const list = Array.from(alerts.values()).sort((a, b) => a.triggerAt - b.triggerAt);
-  els.alertCount.textContent = String(list.length);
+  setTabCount(els.alertCount, list.length);
   els.alertsList.innerHTML = '';
 
   if (!list.length) {
