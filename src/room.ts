@@ -1514,29 +1514,32 @@ export class StreamRoom extends DurableObject<Env> {
       }
 
       case 'room:settings': {
-        if (att.role !== 'admin') return;
+        const isExpertMod = att.role === 'mod' && this.getModLevel(att.email) === 'modexpert';
+        if (att.role !== 'admin' && !isExpertMod) return;
         const patch = (msg.settings ?? {}) as Partial<RoomSettings>;
-        if (typeof patch.allowModsLive === 'boolean') {
-          if (patch.allowModsLive && !(await this.getGateLimits()).allowModsLive) {
-            try {
-              ws.send(JSON.stringify({
-                type: 'notice',
-                message: 'Que los mods muevan cosas en directo es una función Pro. Mejora tu plan para activarla.',
-              }));
-            } catch {}
-            this.settings.allowModsLive = false;
-          } else {
-            this.settings.allowModsLive = patch.allowModsLive;
+        if (att.role === 'admin') {
+          if (typeof patch.allowModsLive === 'boolean') {
+            if (patch.allowModsLive && !(await this.getGateLimits()).allowModsLive) {
+              try {
+                ws.send(JSON.stringify({
+                  type: 'notice',
+                  message: 'Que los mods muevan cosas en directo es una función Pro. Mejora tu plan para activarla.',
+                }));
+              } catch {}
+              this.settings.allowModsLive = false;
+            } else {
+              this.settings.allowModsLive = patch.allowModsLive;
+            }
           }
-        }
-        if (typeof patch.mutedAll === 'boolean') {
-          this.settings.mutedAll = patch.mutedAll;
-          for (const item of this.stage.values()) {
-            item.muted = patch.mutedAll;
+          if (typeof patch.mutedAll === 'boolean') {
+            this.settings.mutedAll = patch.mutedAll;
+            for (const item of this.stage.values()) {
+              item.muted = patch.mutedAll;
+            }
           }
-        }
-        if (typeof patch.defaultDurationSec === 'number') {
-          this.settings.defaultDurationSec = clamp(patch.defaultDurationSec, 0, 300);
+          if (typeof patch.defaultDurationSec === 'number') {
+            this.settings.defaultDurationSec = clamp(patch.defaultDurationSec, 0, 300);
+          }
         }
         if (patch.chat && typeof patch.chat === 'object') {
           const prev = this.settings.chat ?? { ...DEFAULT_CHAT };
@@ -1582,16 +1585,18 @@ export class StreamRoom extends DurableObject<Env> {
       }
 
       case 'chat:test': {
-        if (att.role !== 'admin') return;
+        const isExpertMod = att.role === 'mod' && this.getModLevel(att.email) === 'modexpert';
+        if (att.role !== 'admin' && !isExpertMod) return;
         const author = sanitizeDisplayName(msg.author, 'ViewerPro');
         const text = sanitizePlainText(msg.text, 240) || '¡Hola directo! Probando el chat en vivo de StreamTray';
         const color = sanitizeHexColor(String(msg.color ?? ''), '#8b5cf6');
-        this.broadcast({ type: 'chat:test', author, text, color, badge: 'MOD' }, ['admin', 'overlay']);
+        this.broadcast({ type: 'chat:test', author, text, color, badge: 'MOD' }, ['admin', 'mod', 'overlay']);
         break;
       }
 
       case 'widget:add': {
-        if (att.role !== 'admin') return;
+        const isExpertMod = att.role === 'mod' && this.getModLevel(att.email) === 'modexpert';
+        if (att.role !== 'admin' && !isExpertMod) return;
         const rawCode = typeof msg.code === 'string' ? msg.code.trim() : '';
         if (!rawCode || rawCode.length > 16384) {
           try {
@@ -1606,15 +1611,19 @@ export class StreamRoom extends DurableObject<Env> {
           id: `wdg-${crypto.randomUUID().slice(0, 10)}`,
           kind: 'widget',
           name,
-          sender: 'streamer',
+          sender: att.role === 'admin' ? 'streamer' : sanitizeDisplayName(att.name, 'mod'),
           createdAt: Date.now(),
           code: rawCode,
           aspectRatio: wPct / Math.max(1, hPct),
         };
         this.tray.set(trayItem.id, trayItem);
+        if (att.role === 'mod' && att.email) {
+          this.trayOwners.set(trayItem.id, att.email.toLowerCase());
+        }
         this.broadcast({ type: 'tray:added', item: trayItem });
 
-        if (msg.autoSpawn !== false) {
+        const allowSpawn = att.role === 'admin' || Boolean(this.settings.allowModsLive);
+        if (msg.autoSpawn !== false && allowSpawn) {
           this.topZ += 1;
           const stageItem: StageItem = {
             ...trayItem,

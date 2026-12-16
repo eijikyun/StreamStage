@@ -208,12 +208,155 @@
         </section>
 
         <aside class="surface-card">
-          <h2 class="surface-title">
-            <span>Bandeja</span>
-            <span id="trayCount" class="count-pill">0</span>
-          </h2>
-          <div id="trayList" style="display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto">
-            <div class="empty-state">La bandeja está vacía.</div>
+          <div id="modExpertTabs" class="sidebar-tabs" style="grid-template-columns: repeat(3, 1fr); display: none; margin-bottom: 12px" role="tablist">
+            <button id="modTabTrayBtn" class="sidebar-tab active" type="button" role="tab" aria-selected="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+                <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+              </svg>
+              <span>Bandeja</span>
+              <span id="modTrayBadge" class="tab-badge" data-zero="true">0</span>
+            </button>
+            <button id="modTabChatBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+              </svg>
+              <span>Chat</span>
+            </button>
+            <button id="modTabCodeBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <polyline points="16 18 22 12 16 6" />
+                <polyline points="8 6 2 12 8 18" />
+              </svg>
+              <span>Código</span>
+            </button>
+          </div>
+
+          <div id="modTrayPanel">
+            <h2 id="modTrayHeading" class="surface-title">
+              <span>Bandeja</span>
+              <span id="trayCount" class="count-pill">0</span>
+            </h2>
+            <div id="trayList" style="display: flex; flex-direction: column; gap: 10px; max-height: 460px; overflow-y: auto">
+              <div class="empty-state">La bandeja está vacía.</div>
+            </div>
+          </div>
+
+          <div id="modChatPanel" style="display: none">
+            <form id="modChatForm" style="display: flex; flex-direction: column; gap: 10px">
+              <label class="toggle-wrap" style="justify-content: space-between; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px">
+                <span style="font-size: 13px; font-weight: 600; color: var(--text)">Mostrar chat en pantalla</span>
+                <input id="modChatEnabledToggle" type="checkbox" class="toggle" />
+              </label>
+
+              <div>
+                <label class="field-label" for="modChatPlatform">Plataforma</label>
+                <select id="modChatPlatform" class="input" style="height: 34px; font-size: 12.5px">
+                  <option value="twitch">Twitch</option>
+                  <option value="youtube">YouTube Live</option>
+                </select>
+              </div>
+
+              <div>
+                <label class="field-label" for="modChatChannel">Canal o enlace del directo</label>
+                <input id="modChatChannel" class="input" maxlength="180" placeholder="Ej. elrubius (usuario de Twitch)" style="height: 34px; font-size: 12.5px" />
+              </div>
+
+              <div>
+                <label class="field-label">Tema visual del chat</label>
+                <input id="modChatStyle" type="hidden" value="cards" />
+                <div id="modChatThemeGrid" class="chat-theme-grid">
+                  <button type="button" class="chat-theme-card active" data-chat-style="cards">
+                    <div class="chat-theme-thumb"><div class="mini-msg mini-cards"><b>Mod:</b> ¡Buena jugada!</div></div>
+                    <span class="chat-theme-name">Tarjetas</span>
+                  </button>
+                  <button type="button" class="chat-theme-card" data-chat-style="minimal">
+                    <div class="chat-theme-thumb"><div class="mini-msg mini-minimal"><b>Mod:</b> ¡Buena jugada!</div></div>
+                    <span class="chat-theme-name">Minimalista</span>
+                  </button>
+                  <button type="button" class="chat-theme-card" data-chat-style="bubble">
+                    <div class="chat-theme-thumb"><div class="mini-msg mini-bubble"><b>Mod:</b> ¡Buena jugada!</div></div>
+                    <span class="chat-theme-name">Burbujas</span>
+                  </button>
+                  <button type="button" class="chat-theme-card" data-chat-style="ticker">
+                    <div class="chat-theme-thumb" style="flex-direction: row; align-items: center">
+                      <div class="mini-msg mini-ticker"><b>Mod:</b> GG</div>
+                      <div class="mini-msg mini-ticker"><b>Ana:</b> 🔥</div>
+                    </div>
+                    <span class="chat-theme-name">Cinta</span>
+                  </button>
+                  <button type="button" class="chat-theme-card" data-chat-style="neon">
+                    <div class="chat-theme-thumb"><div class="mini-msg mini-neon"><b>Mod:</b> ¡Buena jugada!</div></div>
+                    <span class="chat-theme-name">Neón</span>
+                  </button>
+                  <button type="button" class="chat-theme-card" data-chat-style="glass">
+                    <div class="chat-theme-thumb" style="background: linear-gradient(135deg, #6366f1 0%, #38bdf8 100%)"><div class="mini-msg mini-glass"><b>Mod:</b> ¡Buena jugada!</div></div>
+                    <span class="chat-theme-name">Cristal claro</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label class="field-label" for="modChatPosition">Posición</label>
+                <select id="modChatPosition" class="input" style="height: 34px; font-size: 12.5px">
+                  <option value="bottom-left">Abajo izquierda</option>
+                  <option value="bottom-right">Abajo derecha</option>
+                  <option value="top-left">Arriba izquierda</option>
+                  <option value="top-right">Arriba derecha</option>
+                  <option value="bottom-bar">Barra inferior</option>
+                </select>
+              </div>
+
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+                <div>
+                  <label class="field-label" for="modChatMaxMessages">Mensajes visibles</label>
+                  <input id="modChatMaxMessages" class="input" type="number" min="1" max="15" value="5" style="height: 34px; font-size: 12.5px" />
+                </div>
+                <div>
+                  <label class="field-label" for="modChatActiveSeconds">Ocultar tras (seg)</label>
+                  <input id="modChatActiveSeconds" class="input" type="number" min="0" max="120" value="12" title="0 = siempre visible" style="height: 34px; font-size: 12.5px" />
+                </div>
+              </div>
+
+              <div style="display: flex; gap: 8px">
+                <button class="btn btn-primary" type="submit" style="flex: 1">Guardar chat</button>
+                <button id="modChatTestBtn" class="btn btn-ghost" type="button">Probar</button>
+              </div>
+            </form>
+          </div>
+
+          <div id="modCodePanel" style="display: none">
+            <form id="modCodeWidgetForm" style="display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45">
+                Trae creaciones visuales e interactivas hechas con código directo al stream.
+              </p>
+
+              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <button type="button" class="btn btn-ghost btn-sm" data-mod-tpl="clock">Reloj neón</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-mod-tpl="particles">Partículas</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-mod-tpl="frame">Marco RGB</button>
+              </div>
+
+              <div>
+                <label class="field-label" for="modWidgetName">Nombre del recurso</label>
+                <input id="modWidgetName" class="input" maxlength="60" placeholder="Ej. Reloj del directo" required style="height: 34px; font-size: 12.5px" />
+              </div>
+
+              <div>
+                <label class="field-label" for="modWidgetCode">Código</label>
+                <textarea id="modWidgetCode" class="code-editor" maxlength="16384" placeholder="Pega aquí tu código visual..." required></textarea>
+              </div>
+
+              <div>
+                <label class="field-label">Vista previa</label>
+                <div id="modWidgetPreviewBox" class="code-preview-box"></div>
+              </div>
+
+              <div style="display: flex; gap: 8px">
+                <button id="modWidgetPreviewBtn" class="btn btn-ghost" type="button">Previsualizar</button>
+                <button class="btn btn-primary" type="submit" style="flex: 1">Añadir al directo</button>
+              </div>
+            </form>
           </div>
         </aside>
       </div>

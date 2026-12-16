@@ -2,6 +2,7 @@ import {
   InteractiveStage,
   RTC_CONFIG,
   RoomSocket,
+  buildSandboxedWidgetFrame,
   initThemeToggle,
   makePanelDraggable,
   openProfileModal,
@@ -12,6 +13,7 @@ import {
   modLevelBadge,
   modLevelInfo,
 } from '/shared.js';
+import { LiveChatWidget } from '/js/chat-widget.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
 
@@ -63,7 +65,33 @@ const els = {
   sendTextBtn: document.getElementById('sendTextBtn'),
   trayList: document.getElementById('trayList'),
   trayCount: document.getElementById('trayCount'),
+  modExpertTabs: document.getElementById('modExpertTabs'),
+  modTrayHeading: document.getElementById('modTrayHeading'),
+  modTrayBadge: document.getElementById('modTrayBadge'),
+  modTabTrayBtn: document.getElementById('modTabTrayBtn'),
+  modTabChatBtn: document.getElementById('modTabChatBtn'),
+  modTabCodeBtn: document.getElementById('modTabCodeBtn'),
+  modTrayPanel: document.getElementById('modTrayPanel'),
+  modChatPanel: document.getElementById('modChatPanel'),
+  modCodePanel: document.getElementById('modCodePanel'),
+  modChatForm: document.getElementById('modChatForm'),
+  modChatEnabledToggle: document.getElementById('modChatEnabledToggle'),
+  modChatPlatform: document.getElementById('modChatPlatform'),
+  modChatChannel: document.getElementById('modChatChannel'),
+  modChatStyle: document.getElementById('modChatStyle'),
+  modChatThemeGrid: document.getElementById('modChatThemeGrid'),
+  modChatPosition: document.getElementById('modChatPosition'),
+  modChatMaxMessages: document.getElementById('modChatMaxMessages'),
+  modChatActiveSeconds: document.getElementById('modChatActiveSeconds'),
+  modChatTestBtn: document.getElementById('modChatTestBtn'),
+  modCodeWidgetForm: document.getElementById('modCodeWidgetForm'),
+  modWidgetName: document.getElementById('modWidgetName'),
+  modWidgetCode: document.getElementById('modWidgetCode'),
+  modWidgetPreviewBox: document.getElementById('modWidgetPreviewBox'),
+  modWidgetPreviewBtn: document.getElementById('modWidgetPreviewBtn'),
 };
+
+const modChatPreview = new LiveChatWidget(els.modStageCanvas);
 
 let currentUser = null;
 let modLevel = 'modbeginner';
@@ -181,8 +209,144 @@ function applyModeUI(skipTrayRender = false) {
 
   const info = modLevelInfo(modLevel);
   els.permHint.textContent = `${info.label}: ${info.hint}`;
+  const isExpert = modLevel === 'modexpert';
+  if (els.modExpertTabs) els.modExpertTabs.style.display = isExpert ? 'grid' : 'none';
+  if (els.modTrayHeading) els.modTrayHeading.style.display = isExpert ? 'none' : '';
+  if (!isExpert) switchModTab('tray');
   if (!skipTrayRender) renderTray();
 }
+
+function switchModTab(tab) {
+  const isTray = tab === 'tray';
+  const isChat = tab === 'chat';
+  const isCode = tab === 'code';
+  if (els.modTrayPanel) els.modTrayPanel.style.display = isTray ? '' : 'none';
+  if (els.modChatPanel) els.modChatPanel.style.display = isChat ? '' : 'none';
+  if (els.modCodePanel) els.modCodePanel.style.display = isCode ? '' : 'none';
+  els.modTabTrayBtn?.classList.toggle('active', isTray);
+  els.modTabChatBtn?.classList.toggle('active', isChat);
+  els.modTabCodeBtn?.classList.toggle('active', isCode);
+}
+
+els.modTabTrayBtn?.addEventListener('click', () => switchModTab('tray'));
+els.modTabChatBtn?.addEventListener('click', () => switchModTab('chat'));
+els.modTabCodeBtn?.addEventListener('click', () => switchModTab('code'));
+
+function applyModChatUI(chatCfg) {
+  const chat = chatCfg || {
+    enabled: false,
+    platform: 'twitch',
+    channel: '',
+    style: 'cards',
+    position: 'bottom-left',
+    maxMessages: 5,
+    activeSeconds: 12,
+  };
+  if (els.modChatEnabledToggle) {
+    els.modChatEnabledToggle.checked = Boolean(chat.enabled);
+    els.modChatPlatform.value = chat.platform || 'twitch';
+    if (document.activeElement !== els.modChatChannel) els.modChatChannel.value = chat.channel || '';
+    els.modChatStyle.value = chat.style || 'cards';
+    els.modChatThemeGrid?.querySelectorAll('.chat-theme-card').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.chatStyle === els.modChatStyle.value);
+    });
+    els.modChatPosition.value = chat.position || 'bottom-left';
+    els.modChatMaxMessages.value = String(chat.maxMessages ?? 5);
+    els.modChatActiveSeconds.value = String(chat.activeSeconds ?? 12);
+    els.modChatChannel.placeholder =
+      els.modChatPlatform.value === 'youtube'
+        ? 'URL del directo o ID de YouTube (11 caracteres)'
+        : 'Ej. elrubius (usuario de Twitch)';
+  }
+  modChatPreview.applyConfig(chat);
+}
+
+function saveModChat(toastMsg) {
+  const chat = {
+    enabled: Boolean(els.modChatEnabledToggle?.checked),
+    platform: els.modChatPlatform?.value === 'youtube' ? 'youtube' : 'twitch',
+    channel: (els.modChatChannel?.value || '').trim(),
+    style: els.modChatStyle?.value || 'cards',
+    position: els.modChatPosition?.value || 'bottom-left',
+    maxMessages: Math.max(1, Math.min(15, Number(els.modChatMaxMessages?.value) || 5)),
+    activeSeconds: Math.max(0, Math.min(120, Number(els.modChatActiveSeconds?.value ?? 12))),
+  };
+  socket?.send({ type: 'room:settings', settings: { chat } });
+  if (toastMsg) showToast(toastMsg);
+}
+
+els.modChatPlatform?.addEventListener('change', () => {
+  els.modChatChannel.placeholder =
+    els.modChatPlatform.value === 'youtube'
+      ? 'URL del directo o ID de YouTube (11 caracteres)'
+      : 'Ej. elrubius (usuario de Twitch)';
+});
+els.modChatEnabledToggle?.addEventListener('change', () => {
+  saveModChat(els.modChatEnabledToggle.checked ? 'Chat en pantalla activado' : 'Chat en pantalla ocultado');
+});
+els.modChatThemeGrid?.addEventListener('click', (e) => {
+  const card = e.target.closest('.chat-theme-card');
+  if (!card) return;
+  const style = card.dataset.chatStyle;
+  if (!style) return;
+  els.modChatStyle.value = style;
+  els.modChatThemeGrid.querySelectorAll('.chat-theme-card').forEach((btn) => {
+    btn.classList.toggle('active', btn === card);
+  });
+  saveModChat(`Tema de chat: ${card.querySelector('.chat-theme-name')?.textContent || style}`);
+});
+els.modChatForm?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  saveModChat('Configuración de chat guardada');
+});
+els.modChatTestBtn?.addEventListener('click', () => {
+  if (!els.modChatEnabledToggle.checked) {
+    els.modChatEnabledToggle.checked = true;
+    saveModChat();
+  }
+  socket?.send({ type: 'chat:test', author: getSender(), text: '¡Probando el chat en directo desde moderación!', color: '#a78bfa' });
+});
+
+const MOD_WIDGET_TEMPLATES = {
+  clock: {
+    name: 'Reloj neón',
+    code: `<style>.box{height:100%;display:flex;align-items:center;justify-content:center}.clk{font:700 42px/1 ui-monospace,monospace;color:#fff;padding:12px 22px;border-radius:14px;background:rgba(9,10,16,.85);border:2px solid #8b5cf6;box-shadow:0 0 22px rgba(139,92,246,.55);letter-spacing:.06em}</style><div class="box"><div class="clk" id="c">00:00:00</div></div><script>const el=document.getElementById('c');const tick=()=>el.textContent=new Date().toLocaleTimeString('es-ES',{hour12:false});tick();setInterval(tick,1000);</script>`,
+  },
+  particles: {
+    name: 'Partículas brillantes',
+    code: `<canvas id="cv" style="width:100%;height:100%;display:block"></canvas><script>const c=document.getElementById('cv'),ctx=c.getContext('2d');const fit=()=>{c.width=innerWidth;c.height=innerHeight};fit();addEventListener('resize',fit);const pts=Array.from({length:36},()=>({x:Math.random()*c.width,y:Math.random()*c.height,r:2+Math.random()*4,v:.5+Math.random()*1.4,a:.3+Math.random()*.7}));(function loop(){ctx.clearRect(0,0,c.width,c.height);for(const p of pts){p.y+=p.v;if(p.y>c.height+10){p.y=-10;p.x=Math.random()*c.width}ctx.fillStyle='rgba(167,139,250,'+p.a+')';ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,Math.PI*2);ctx.fill()}requestAnimationFrame(loop)})();</script>`,
+  },
+  frame: {
+    name: 'Marco animado RGB',
+    code: `<style>@keyframes spin{to{filter:hue-rotate(360deg)}}.fr{box-sizing:border-box;width:100%;height:100%;border-radius:18px;border:5px solid #8b5cf6;box-shadow:inset 0 0 24px rgba(139,92,246,.45),0 0 24px rgba(56,189,248,.45);animation:spin 5s linear infinite}</style><div class="fr"></div>`,
+  },
+};
+
+function renderModWidgetPreview() {
+  if (!els.modWidgetPreviewBox) return;
+  const code = (els.modWidgetCode?.value || '').trim();
+  els.modWidgetPreviewBox.replaceChildren();
+  if (code) els.modWidgetPreviewBox.appendChild(buildSandboxedWidgetFrame(code));
+}
+
+els.modCodePanel?.querySelectorAll('[data-mod-tpl]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const tpl = MOD_WIDGET_TEMPLATES[btn.dataset.modTpl];
+    if (!tpl) return;
+    els.modWidgetName.value = tpl.name;
+    els.modWidgetCode.value = tpl.code;
+    renderModWidgetPreview();
+  });
+});
+els.modWidgetPreviewBtn?.addEventListener('click', renderModWidgetPreview);
+els.modCodeWidgetForm?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const name = (els.modWidgetName.value || '').trim() || 'Recurso visual';
+  const code = (els.modWidgetCode.value || '').trim();
+  if (!code) return;
+  socket?.send({ type: 'widget:add', name, code, width: 30, height: 26, autoSpawn: allowModsLive, reqId: stage.newReq() });
+  showToast(allowModsLive ? 'Recurso visual añadido al directo' : 'Recurso visual añadido a la bandeja');
+});
 
 function renderTray() {
   const canMove = canMoveLive();
@@ -191,6 +355,10 @@ function renderTray() {
     ...Array.from(tray.values()).reverse().map((item) => ({ item, isPending: false })),
   ];
   els.trayCount.textContent = String(list.length);
+  if (els.modTrayBadge) {
+    els.modTrayBadge.textContent = String(list.length);
+    els.modTrayBadge.dataset.zero = list.length > 0 ? 'false' : 'true';
+  }
   els.trayList.innerHTML = '';
 
   if (!list.length) {
@@ -345,6 +513,12 @@ function startModSession(token) {
           pending = new Map((msg.myPending || []).map((i) => [i.id, i]));
           myTrayIds = new Set(msg.myTrayIds || []);
           els.trayCount.textContent = String(tray.size + pending.size);
+          if (els.modTrayBadge) {
+            const total = tray.size + pending.size;
+            els.modTrayBadge.textContent = String(total);
+            els.modTrayBadge.dataset.zero = total > 0 ? 'false' : 'true';
+          }
+          applyModChatUI(msg.settings?.chat);
           applyModeUI(true);
           // Let the UI shell paint first; hydrate stage and tray media afterward
           const stageSnapshot = msg.stage || [];
@@ -425,11 +599,16 @@ function startModSession(token) {
           break;
         case 'room:settings':
           allowModsLive = Boolean(msg.settings?.allowModsLive);
+          if (msg.settings?.chat) applyModChatUI(msg.settings.chat);
           if (msg.stage) stage.setItems(msg.stage);
           applyModeUI();
           break;
+        case 'chat:test':
+          modChatPreview.pushMessage(msg);
+          break;
         case 'room:panic':
           stage.clearAll();
+          modChatPreview.clear();
           showToast('El streamer limpió la pantalla');
           break;
       }
