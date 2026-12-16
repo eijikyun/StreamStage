@@ -594,13 +594,31 @@ function boardYtCommand(frame, func, args = []) {
   frame?.contentWindow?.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube-nocookie.com');
 }
 
-function buildBoardYouTubeFrame(item, host) {
+const boardYtEndedHandlers = new Map(); // window -> () => void
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== 'https://www.youtube-nocookie.com' && ev.origin !== 'https://www.youtube.com') return;
+  let data;
+  try {
+    data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+  } catch {
+    return;
+  }
+  if (data?.event === 'infoDelivery' && data.info?.playerState === 0) {
+    const cb = boardYtEndedHandlers.get(ev.source);
+    if (cb) cb();
+  }
+});
+
+function buildBoardYouTubeFrame(item, host, onEnded) {
   const frame = document.createElement('iframe');
   const params = new URLSearchParams({
     enablejsapi: '1',
-    autoplay: '1',
+    autoplay: item.playing ? '1' : '0',
     mute: '1',
     controls: '0',
+    fs: '0',
+    modestbranding: '1',
     playsinline: '1',
     rel: '0',
     iv_load_policy: '3',
@@ -615,11 +633,22 @@ function buildBoardYouTubeFrame(item, host) {
   frame.title = item.name || 'YouTube';
   frame.className = 'yt-board-frame';
   frame.addEventListener('load', () => {
-    for (const delay of [800, 2000, 4000]) {
+    if (frame.contentWindow && onEnded) {
+      boardYtEndedHandlers.set(frame.contentWindow, () => {
+        if (frame.isConnected && host._ytItem?.playing) onEnded(host._ytItem.id);
+      });
+    }
+    try {
+      frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: item.id }), 'https://www.youtube-nocookie.com');
+    } catch {}
+    for (const delay of [700, 1800, 3500]) {
       setTimeout(() => {
         if (!frame.isConnected) return;
+        try {
+          frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: item.id }), 'https://www.youtube-nocookie.com');
+        } catch {}
         boardYtCommand(frame, 'mute');
-        if (delay === 800) host.dataset.ytState = '';
+        if (delay === 700) host.dataset.ytState = '';
         else boardYtCommand(frame, host._ytItem?.playing ? 'playVideo' : 'pauseVideo');
         applyBoardYouTube(host, host._ytItem);
       }, delay);
@@ -1535,7 +1564,12 @@ export class InteractiveStage {
         // Board shows the real video muted (sound only from OBS) plus play/pause controls
         const preview = youtubePreview(item);
         if (/^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
-          preview.insertBefore(buildBoardYouTubeFrame(item, preview), preview.querySelector('.yt-badge'));
+          preview.insertBefore(
+            buildBoardYouTubeFrame(item, preview, (endedId) => {
+              if (this.canEdit) this.onMediaControl?.(endedId, 'ended');
+            }),
+            preview.querySelector('.yt-badge')
+          );
         }
         node.appendChild(preview);
         const controls = document.createElement('div');

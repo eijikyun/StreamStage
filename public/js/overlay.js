@@ -71,6 +71,7 @@ function upsert(item) {
     } else if (item.kind === 'drawing') {
       el.appendChild(buildDrawingSvg(item));
     } else if (item.kind === 'youtube' && /^[A-Za-z0-9_-]{11}$/.test(item.videoId || '')) {
+      el.classList.add('kind-youtube', 'yt-hidden');
       el.appendChild(buildYouTubeFrame(item));
     } else if (item.kind === 'widget' && item.code) {
       el.appendChild(buildSandboxedWidgetFrame(item.code));
@@ -108,6 +109,37 @@ function upsert(item) {
 }
 
 // ---------- YouTube (YouTube's own embedded player; controlled with postMessage) ----------
+const ytFrameToEl = new WeakMap();
+
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== 'https://www.youtube-nocookie.com' && ev.origin !== 'https://www.youtube.com') return;
+  let data;
+  try {
+    data = typeof ev.data === 'string' ? JSON.parse(ev.data) : ev.data;
+  } catch {
+    return;
+  }
+  if (!data || data.event !== 'infoDelivery' || !data.info) return;
+  const state = data.info.playerState;
+  if (typeof state !== 'number') return;
+
+  for (const el of nodes.values()) {
+    const frame = el.querySelector('.yt-frame');
+    if (!frame || frame.contentWindow !== ev.source) continue;
+    if (state === 1 && el._item?.playing) {
+      // Playing: reveal clean video once YouTube frames start rolling
+      clearTimeout(el._ytRevealTimer);
+      el.classList.remove('yt-hidden');
+    } else if (state === 0 || state === 2) {
+      // Ended or paused: hide immediately so YouTube's pause/recommendations UI never shows on stream
+      clearTimeout(el._ytRevealTimer);
+      el.classList.add('yt-hidden');
+      if (state === 0) ytCommand(frame, 'pauseVideo');
+    }
+    break;
+  }
+});
+
 function ytPosition(item) {
   const elapsed = item.playing ? Math.max(0, (Date.now() - (item.playStartedAt || Date.now())) / 1000) : 0;
   return (item.playOffset || 0) + elapsed;
@@ -117,8 +149,10 @@ function buildYouTubeFrame(item) {
   const frame = document.createElement('iframe');
   const params = new URLSearchParams({
     enablejsapi: '1',
-    autoplay: '1',
+    autoplay: item.playing ? '1' : '0',
     controls: '0',
+    fs: '0',
+    modestbranding: '1',
     playsinline: '1',
     rel: '0',
     iv_load_policy: '3',
@@ -132,15 +166,22 @@ function buildYouTubeFrame(item) {
   frame.referrerPolicy = 'strict-origin-when-cross-origin';
   frame.className = 'yt-frame';
   frame.addEventListener('load', () => {
+    try {
+      frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: item.id }), 'https://www.youtube-nocookie.com');
+    } catch {}
     // Re-apply the current state once the player is ready
     const el = frame.parentElement;
     if (!el) return;
+    ytFrameToEl.set(frame, el);
     // (commands sent before the player is ready are lost, so send them again)
-    for (const delay of [800, 2000, 4000]) {
+    for (const delay of [600, 1600, 3200]) {
       setTimeout(() => {
         if (!el.isConnected) return;
+        try {
+          frame.contentWindow?.postMessage(JSON.stringify({ event: 'listening', id: item.id }), 'https://www.youtube-nocookie.com');
+        } catch {}
         el.dataset.ytSound = '';
-        if (delay === 800) {
+        if (delay === 600) {
           el.dataset.ytState = '';
         } else {
           ytCommand(frame, el._item?.playing ? 'playVideo' : 'pauseVideo'); // no seek: avoids jumps
@@ -160,11 +201,21 @@ function applyYouTube(el, item) {
   el._item = item;
   const frame = el.querySelector('iframe');
   if (!frame) return;
+  if (!item.playing) {
+    clearTimeout(el._ytRevealTimer);
+    el.classList.add('yt-hidden');
+  }
   const playKey = `${item.playing}|${item.playOffset}|${item.playStartedAt}`;
   if (el.dataset.ytState !== playKey) {
     el.dataset.ytState = playKey;
     ytCommand(frame, 'seekTo', [ytPosition(item), true]);
     ytCommand(frame, item.playing ? 'playVideo' : 'pauseVideo');
+    if (item.playing) {
+      clearTimeout(el._ytRevealTimer);
+      el._ytRevealTimer = setTimeout(() => {
+        if (el.isConnected && el._item?.playing) el.classList.remove('yt-hidden');
+      }, 950);
+    }
   }
   const soundKey = `${Boolean(item.muted)}|${item.volume ?? 0.8}`;
   if (el.dataset.ytSound !== soundKey) {
@@ -193,7 +244,7 @@ if (roomId && token) {
     token,
     name: 'OBS',
     // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
-    extraParams: { v: 6 },
+    extraParams: { v: 7 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':

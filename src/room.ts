@@ -69,7 +69,7 @@ const MAX_POINTS_PER_STROKE = 400;
 const MAX_RECENTLY_REMOVED = 40;
 // Bump when the OBS overlay page learns to draw something new, so the studio can ask
 // the streamer to refresh the browser source cache (2 = drawings)
-const OVERLAY_VERSION = 6; // 3 = YouTube, 4 = mirror, 5 = live chat, 6 = visual code widgets + chat themes
+const OVERLAY_VERSION = 7; // 3 = YouTube, 4 = mirror, 5 = live chat, 6 = visual code widgets, 7 = clean YouTube player
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
@@ -1210,7 +1210,7 @@ export class StreamRoom extends DurableObject<Env> {
       muted: this.settings.mutedAll,
       loop: trayItem.kind === 'video',
       ...(trayItem.kind === 'youtube'
-        ? { playing: true, playOffset: trayItem.startSec || 0, playStartedAt: Date.now() }
+        ? { playing: false, playOffset: trayItem.startSec || 0, playStartedAt: 0 }
         : {}),
       expiresAt,
     };
@@ -1435,6 +1435,9 @@ export class StreamRoom extends DurableObject<Env> {
         if (msg.action === 'pause' && item.playing) {
           item.playing = false;
           item.playOffset = position;
+        } else if (msg.action === 'ended' && item.playing) {
+          item.playing = false;
+          item.playOffset = item.startSec || 0;
         } else if (msg.action === 'play' && !item.playing) {
           item.playing = true;
           item.playStartedAt = now;
