@@ -204,22 +204,39 @@ export async function handleAuthRequest(request: Request, env: Env): Promise<Res
     });
   }
 
-  // 6. Update display name: POST /api/auth/name
-  if (pathname === '/api/auth/name' && request.method === 'POST') {
+  // 6. Update profile (display name & custom avatar photo): POST /api/auth/profile (or /api/auth/name)
+  if ((pathname === '/api/auth/profile' || pathname === '/api/auth/name') && request.method === 'POST') {
     const uid = await getSessionUserId(request, env);
     if (!uid) {
       return Response.json({ error: 'Inicia sesión primero.' }, { status: 401, headers: securityHeaders() });
     }
-    const body = (await request.json().catch(() => ({}))) as { name?: string };
-    const cleanName = sanitizeDisplayName(body.name, '');
-    if (!cleanName || cleanName.length < 2) {
-      return Response.json({ error: 'Escribe un nombre válido (2 a 32 caracteres).' }, { status: 400, headers: securityHeaders() });
+    const body = (await request.json().catch(() => ({}))) as {
+      name?: string;
+      avatarUrl?: string | null;
+      resetAvatar?: boolean;
+    };
+    const payload: { name?: string; avatarUrl?: string | null; resetAvatar?: boolean } = {};
+    if (body.name !== undefined) {
+      const cleanName = sanitizeDisplayName(body.name, '');
+      if (!cleanName || cleanName.length < 2) {
+        return Response.json({ error: 'Escribe un nombre válido (2 a 32 caracteres).' }, { status: 400, headers: securityHeaders() });
+      }
+      payload.name = cleanName;
     }
+    if (body.resetAvatar) {
+      payload.resetAvatar = true;
+    } else if (typeof body.avatarUrl === 'string' && body.avatarUrl.length > 0) {
+      if (!/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]{16,65000}$/.test(body.avatarUrl)) {
+        return Response.json({ error: 'La foto de perfil no tiene un formato válido o supera el tamaño permitido.' }, { status: 400, headers: securityHeaders() });
+      }
+      payload.avatarUrl = body.avatarUrl;
+    }
+
     const reg = getRegistryStub(env);
-    const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}/name`, {
+    const res = await reg.fetch(`https://registry/users/${encodeURIComponent(uid)}/profile`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: cleanName }),
+      body: JSON.stringify(payload),
     });
     return new Response(res.body, {
       status: res.status,

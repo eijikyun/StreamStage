@@ -81,6 +81,13 @@ export class AccountRegistry extends DurableObject<Env> {
         manage_url TEXT,
         cancel_url TEXT
       );
+
+      -- Tracks whether the user customized their name or avatar so Google login won't overwrite it
+      CREATE TABLE IF NOT EXISTS user_profile_overrides (
+        user_id TEXT PRIMARY KEY,
+        custom_name INTEGER NOT NULL DEFAULT 0,
+        custom_avatar INTEGER NOT NULL DEFAULT 0
+      );
     `);
   }
 
@@ -193,11 +200,19 @@ export class AccountRegistry extends DurableObject<Env> {
 
       if (existing.length > 0) {
         const u = existing[0];
+        const ov = this.ctx.storage.sql
+          .exec<{ custom_name: number; custom_avatar: number }>(
+            'SELECT custom_name, custom_avatar FROM user_profile_overrides WHERE user_id = ?',
+            u.id
+          )
+          .toArray()[0];
+        const nextName = ov?.custom_name ? u.name : body.name;
+        const nextAvatar = ov?.custom_avatar ? u.avatar_url : (body.avatarUrl ?? null);
         this.ctx.storage.sql.exec(
           'UPDATE users SET email = ?, name = ?, avatar_url = ? WHERE id = ?',
           body.email,
-          body.name,
-          body.avatarUrl ?? null,
+          nextName,
+          nextAvatar,
           u.id
         );
         const updated = this.ctx.storage.sql
@@ -367,21 +382,70 @@ export class AccountRegistry extends DurableObject<Env> {
       return Response.json({ ok: true });
     }
 
-    // Update user display name
-    const nameMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/name$/i);
-    if (nameMatch && request.method === 'POST') {
-      const userId = nameMatch[1];
-      const body = (await request.json().catch(() => ({}))) as { name?: string };
-      const cleanName = String(body.name ?? '').trim().slice(0, 32);
-      if (!cleanName) {
-        return Response.json({ error: 'Nombre inválido' }, { status: 400 });
-      }
-      this.ctx.storage.sql.exec('UPDATE users SET name = ? WHERE id = ?', cleanName, userId);
-      const updated = this.ctx.storage.sql
+    // Update user display name and/or custom avatar photo
+    const profileMatch = url.pathname.match(/^\/users\/([a-z0-9-]+)\/(?:name|profile)$/i);
+    if (profileMatch && request.method === 'POST') {
+      const userId = profileMatch[1];
+      const body = (await request.json().catch(() => ({}))) as {
+        name?: string;
+        avatarUrl?: string | null;
+        resetAvatar?: boolean;
+      };
+
+      const existing = this.ctx.storage.sql
         .exec<UserRow>('SELECT * FROM users WHERE id = ?', userId)
         .toArray();
-      if (!updated.length) return Response.json({ error: 'User not found' }, { status: 404 });
-      return Response.json({ ok: true, user: this.normalizeUser(updated[0]) });
+      if (!existing.length) return Response.json({ error: 'User not found' }, { status: 404 });
+
+      const cleanName = body.name !== undefined ? String(body.name).trim().slice(0, 32) : existing[0].name;
+      if (!cleanName || cleanName.length < 2) {
+        return Response.json({ error: 'Nombre inválido' }, { status: 400 });
+      }
+
+      let nextAvatar = existing[0].avatar_url;
+      let setCustomAvatar: number | null = null;
+      if (body.resetAvatar) {
+        nextAvatar = null;
+        setCustomAvatar = 0;
+      } else if (typeof body.avatarUrl === 'string' && body.avatarUrl.length > 0) {
+        if (!/^data:image\/(webp|png|jpeg);base64,[A-Za-z0-9+/=]{16,65000}$/.test(body.avatarUrl)) {
+          return Response.json({ error: 'Formato de foto de perfil inválido' }, { status: 400 });
+        }
+        nextAvatar = body.avatarUrl;
+        setCustomAvatar = 1;
+      }
+
+      this.ctx.storage.sql.exec(
+        'UPDATE users SET name = ?, avatar_url = ? WHERE id = ?',
+        cleanName,
+        nextAvatar,
+        userId
+      );
+
+      const prevOv = this.ctx.storage.sql
+        .exec<{ custom_name: number; custom_avatar: number }>(
+          'SELECT custom_name, custom_avatar FROM user_profile_overrides WHERE user_id = ?',
+          userId
+        )
+        .toArray()[0];
+      const nextCustomName = body.name !== undefined ? 1 : (prevOv?.custom_name ?? 0);
+      const nextCustomAvatar = setCustomAvatar !== null ? setCustomAvatar : (prevOv?.custom_avatar ?? 0);
+
+      this.ctx.storage.sql.exec(
+        `INSERT INTO user_profile_overrides (user_id, custom_name, custom_avatar)
+         VALUES (?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           custom_name = excluded.custom_name,
+           custom_avatar = excluded.custom_avatar`,
+        userId,
+        nextCustomName,
+        nextCustomAvatar
+      );
+
+      const updated = this.ctx.storage.sql
+        .exec<UserRow>('SELECT * FROM users WHERE id = ?', userId)
+        .one();
+      return Response.json({ ok: true, user: this.normalizeUser(updated) });
     }
 
     // Register room under user account (enforces plan maxRooms)

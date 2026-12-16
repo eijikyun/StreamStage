@@ -4,7 +4,7 @@ import {
   RoomSocket,
   initThemeToggle,
   makePanelDraggable,
-  promptRenameUser,
+  openProfileModal,
   sendTextMeme,
   youtubePreview,
   showToast,
@@ -455,12 +455,27 @@ async function bootstrap() {
 
   currentUser = data.user;
   els.modUserLabel.textContent = currentUser.name;
-  els.modNameBtn.onclick = () =>
-    promptRenameUser(currentUser.name, (nextName) => {
-      currentUser.name = nextName;
-      els.modUserLabel.textContent = nextName;
-      socket?.send({ type: 'user:rename', name: nextName });
+  const openModProfile = () =>
+    openProfileModal({
+      name: currentUser.name,
+      avatarUrl: currentUser.avatarUrl,
+      email: currentUser.email,
+      onUpdated: (updated) => {
+        currentUser = { ...currentUser, ...updated };
+        els.modUserLabel.textContent = currentUser.name;
+        if (currentUser.avatarUrl) {
+          els.modAvatar.src = currentUser.avatarUrl;
+          els.modAvatar.style.display = 'block';
+        } else {
+          els.modAvatar.style.display = 'none';
+        }
+        socket?.send({ type: 'user:rename', name: currentUser.name });
+      },
     });
+  els.modNameBtn.onclick = openModProfile;
+  els.modAvatar.style.cursor = 'pointer';
+  els.modAvatar.title = 'Personalizar perfil';
+  els.modAvatar.onclick = openModProfile;
   if (currentUser.avatarUrl) {
     els.modAvatar.src = currentUser.avatarUrl;
     els.modAvatar.style.display = 'block';

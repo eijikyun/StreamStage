@@ -35,25 +35,269 @@ export function initThemeToggle(btnEl) {
   });
 }
 
-export async function promptRenameUser(currentName, onRenamed) {
-  const next = window.prompt('Nuevo nombre visible:', currentName || '');
-  if (next === null) return;
-  const trimmed = next.trim();
-  if (trimmed.length < 2 || trimmed === currentName) return;
-
+async function compressAvatarFile(file) {
+  const url = URL.createObjectURL(file);
   try {
-    const res = await fetch('/api/auth/name', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: trimmed }),
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('No se pudo leer la imagen'));
+      el.src = url;
     });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'No se pudo cambiar el nombre');
-    showToast('Nombre actualizado');
-    onRenamed?.(data.user?.name || trimmed);
-  } catch (err) {
-    showToast(err.message, 3200);
+    const size = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    // Center-crop square
+    const side = Math.min(img.naturalWidth || size, img.naturalHeight || size);
+    const sx = ((img.naturalWidth || size) - side) / 2;
+    const sy = ((img.naturalHeight || size) - side) / 2;
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    let dataUrl = canvas.toDataURL('image/webp', 0.84);
+    if (!dataUrl.startsWith('data:image/webp')) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.84);
+    }
+    if (dataUrl.length > 64000) {
+      dataUrl = canvas.toDataURL('image/jpeg', 0.65);
+    }
+    return dataUrl;
+  } finally {
+    URL.revokeObjectURL(url);
   }
+}
+
+export function openProfileModal({ name = '', avatarUrl = null, email = '', onUpdated } = {}) {
+  document.getElementById('stProfileModal')?.remove();
+
+  const backdrop = document.createElement('div');
+  backdrop.id = 'stProfileModal';
+  backdrop.className = 'modal-backdrop open';
+
+  const modal = document.createElement('div');
+  modal.className = 'modal profile-modal';
+
+  const head = document.createElement('div');
+  head.style.display = 'flex';
+  head.style.alignItems = 'center';
+  head.style.justifyContent = 'space-between';
+  const title = document.createElement('h3');
+  title.textContent = 'Personalizar perfil';
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'btn btn-ghost btn-icon btn-sm';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', 'Cerrar');
+  head.append(title, closeBtn);
+
+  const form = document.createElement('form');
+  form.style.display = 'flex';
+  form.style.flexDirection = 'column';
+  form.style.gap = '16px';
+
+  // Avatar preview + upload controls
+  const avatarRow = document.createElement('div');
+  avatarRow.className = 'profile-avatar-row';
+
+  const avatarWrap = document.createElement('div');
+  avatarWrap.className = 'profile-avatar-preview';
+  const previewImg = document.createElement('img');
+  previewImg.alt = 'Foto de perfil';
+  const previewInitials = document.createElement('span');
+  previewInitials.className = 'profile-avatar-initials';
+  avatarWrap.append(previewImg, previewInitials);
+
+  let pendingAvatar = undefined; // undefined = unchanged, string = new dataUrl, null = reset
+  const renderPreview = (src, currentName) => {
+    if (src) {
+      previewImg.src = src;
+      previewImg.style.display = 'block';
+      previewInitials.style.display = 'none';
+    } else {
+      previewImg.style.display = 'none';
+      previewInitials.style.display = 'flex';
+      previewInitials.textContent = (currentName || 'U').trim().slice(0, 2).toUpperCase();
+    }
+  };
+  renderPreview(avatarUrl, name);
+
+  const avatarActions = document.createElement('div');
+  avatarActions.style.display = 'flex';
+  avatarActions.style.flexDirection = 'column';
+  avatarActions.style.gap = '6px';
+
+  const fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = 'image/png,image/jpeg,image/webp';
+  fileInput.hidden = true;
+
+  const btnRow = document.createElement('div');
+  btnRow.style.display = 'flex';
+  btnRow.style.gap = '8px';
+  btnRow.style.flexWrap = 'wrap';
+
+  const pickBtn = document.createElement('button');
+  pickBtn.type = 'button';
+  pickBtn.className = 'btn btn-sm';
+  pickBtn.textContent = 'Cambiar foto';
+  pickBtn.onclick = () => fileInput.click();
+
+  const removeBtn = document.createElement('button');
+  removeBtn.type = 'button';
+  removeBtn.className = 'btn btn-ghost btn-sm';
+  removeBtn.textContent = 'Quitar foto';
+  removeBtn.style.display = avatarUrl ? 'inline-flex' : 'none';
+  removeBtn.onclick = () => {
+    pendingAvatar = null;
+    renderPreview(null, nameInput.value);
+    removeBtn.style.display = 'none';
+  };
+
+  const hint = document.createElement('div');
+  hint.style.fontSize = '11.5px';
+  hint.style.color = 'var(--muted)';
+  hint.textContent = 'JPG, PNG o WebP. Se recorta y ajusta automáticamente.';
+
+  btnRow.append(pickBtn, removeBtn);
+  avatarActions.append(btnRow, hint, fileInput);
+  avatarRow.append(avatarWrap, avatarActions);
+
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressAvatarFile(file);
+      pendingAvatar = dataUrl;
+      renderPreview(dataUrl, nameInput.value);
+      removeBtn.style.display = 'inline-flex';
+    } catch (err) {
+      showToast(err.message || 'No se pudo procesar la foto', 3000);
+    }
+  });
+
+  // Name input
+  const nameField = document.createElement('div');
+  const labelRow = document.createElement('div');
+  labelRow.style.display = 'flex';
+  labelRow.style.justifyContent = 'space-between';
+  labelRow.style.alignItems = 'center';
+  const nameLabel = document.createElement('label');
+  nameLabel.className = 'field-label';
+  nameLabel.textContent = 'Nombre visible';
+  nameLabel.htmlFor = 'stProfileNameInput';
+  const counter = document.createElement('span');
+  counter.style.fontSize = '11px';
+  counter.style.color = 'var(--muted)';
+  labelRow.append(nameLabel, counter);
+
+  const nameInput = document.createElement('input');
+  nameInput.id = 'stProfileNameInput';
+  nameInput.className = 'input';
+  nameInput.type = 'text';
+  nameInput.minLength = 2;
+  nameInput.maxLength = 32;
+  nameInput.required = true;
+  nameInput.value = name || '';
+  nameInput.placeholder = 'Tu nombre en pantalla';
+  const syncCounter = () => {
+    counter.textContent = `${nameInput.value.trim().length} / 32`;
+    if (pendingAvatar === null || (!avatarUrl && pendingAvatar === undefined)) {
+      previewInitials.textContent = (nameInput.value || 'U').trim().slice(0, 2).toUpperCase();
+    }
+  };
+  syncCounter();
+  nameInput.addEventListener('input', syncCounter);
+  nameField.append(labelRow, nameInput);
+
+  if (email) {
+    const emailNote = document.createElement('div');
+    emailNote.style.fontSize = '12px';
+    emailNote.style.color = 'var(--muted)';
+    emailNote.textContent = `Cuenta: ${email}`;
+    form.append(avatarRow, nameField, emailNote);
+  } else {
+    form.append(avatarRow, nameField);
+  }
+
+  // Footer actions
+  const actions = document.createElement('div');
+  actions.style.display = 'flex';
+  actions.style.justifyContent = 'flex-end';
+  actions.style.gap = '8px';
+  actions.style.marginTop = '4px';
+
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'btn btn-ghost';
+  cancelBtn.textContent = 'Cancelar';
+
+  const saveBtn = document.createElement('button');
+  saveBtn.type = 'submit';
+  saveBtn.className = 'btn btn-primary';
+  saveBtn.textContent = 'Guardar cambios';
+
+  actions.append(cancelBtn, saveBtn);
+  form.append(actions);
+
+  modal.append(head, form);
+  backdrop.append(modal);
+  document.body.append(backdrop);
+
+  const close = () => {
+    window.removeEventListener('keydown', onEsc);
+    backdrop.remove();
+  };
+  const onEsc = (e) => {
+    if (e.key === 'Escape') close();
+  };
+  window.addEventListener('keydown', onEsc);
+  closeBtn.onclick = close;
+  cancelBtn.onclick = close;
+  backdrop.addEventListener('click', (e) => {
+    if (e.target === backdrop) close();
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const trimmed = nameInput.value.trim();
+    if (trimmed.length < 2) {
+      showToast('Escribe al menos 2 caracteres', 2600);
+      return;
+    }
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'Guardando...';
+    try {
+      const body = { name: trimmed };
+      if (pendingAvatar === null) body.resetAvatar = true;
+      else if (typeof pendingAvatar === 'string') body.avatarUrl = pendingAvatar;
+
+      const res = await fetch('/api/auth/profile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'No se pudo actualizar el perfil');
+      showToast('Perfil actualizado');
+      onUpdated?.(data.user || { name: trimmed, avatarUrl: pendingAvatar === undefined ? avatarUrl : pendingAvatar });
+      close();
+    } catch (err) {
+      showToast(err.message, 3200);
+      saveBtn.disabled = false;
+      saveBtn.textContent = 'Guardar cambios';
+    }
+  });
+
+  nameInput.focus();
+  nameInput.select();
+}
+
+export function promptRenameUser(currentName, onRenamed) {
+  openProfileModal({
+    name: currentName,
+    onUpdated: (user) => onRenamed?.(user.name, user.avatarUrl),
+  });
 }
 
 export function showToast(msg, ms = 2200) {

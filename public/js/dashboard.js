@@ -1,4 +1,4 @@
-import { initThemeToggle, modLevelBadge, promptRenameUser, showToast } from '/shared.js';
+import { initThemeToggle, modLevelBadge, openProfileModal, showToast } from '/shared.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
 
@@ -81,10 +81,26 @@ async function loadDashboard() {
   const { user, limits, rooms } = data;
   currentUser = user;
   els.userName.textContent = user.name;
-  els.userNameBtn.onclick = () =>
-    promptRenameUser(els.userName.textContent, (nextName) => {
-      els.userName.textContent = nextName;
+  const openProfile = () =>
+    openProfileModal({
+      name: currentUser.name,
+      avatarUrl: currentUser.avatarUrl,
+      email: currentUser.email,
+      onUpdated: (updated) => {
+        currentUser = { ...currentUser, ...updated };
+        els.userName.textContent = currentUser.name;
+        if (currentUser.avatarUrl) {
+          els.userAvatar.src = currentUser.avatarUrl;
+          els.userAvatar.style.display = 'block';
+        } else {
+          els.userAvatar.style.display = 'none';
+        }
+      },
     });
+  els.userNameBtn.onclick = openProfile;
+  els.userAvatar.style.cursor = 'pointer';
+  els.userAvatar.title = 'Personalizar perfil';
+  els.userAvatar.onclick = openProfile;
   els.planLabel.textContent = limits.label;
   if (user.plan === 'founder') {
     els.planLabel.style.background = '#111827';
