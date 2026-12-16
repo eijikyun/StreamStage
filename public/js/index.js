@@ -192,3 +192,18 @@ billYearlyBtn?.addEventListener('click', () => {
   proBuyBtn.href = '/api/billing/checkout?cycle=yearly';
   proBuyBtn.textContent = 'Suscribirme a Pro ($59/año)';
 });
+
+// Cookie consent banner
+const cookieBanner = document.getElementById('cookieBanner');
+const cookieAcceptBtn = document.getElementById('cookieAcceptBtn');
+const cookieEssentialBtn = document.getElementById('cookieEssentialBtn');
+
+if (cookieBanner && !localStorage.getItem('st_cookie_consent')) {
+  cookieBanner.classList.add('show');
+}
+function saveCookieChoice(choice) {
+  localStorage.setItem('st_cookie_consent', choice);
+  cookieBanner?.classList.remove('show');
+}
+cookieAcceptBtn?.addEventListener('click', () => saveCookieChoice('all'));
+cookieEssentialBtn?.addEventListener('click', () => saveCookieChoice('essential'));

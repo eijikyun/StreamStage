@@ -6,8 +6,9 @@
     <title>StreamTray: Overlays en tiempo real con tus mods</title>
     <meta
       name="description"
-      content="Arrastra imágenes, GIFs, videos y texto de tus moderadores directo a tu OBS desde una sola fuente transparente."
+      content="Arrastra imágenes, GIFs, videos cortos y texto de tus moderadores directo a tu OBS desde una sola fuente transparente en tiempo real y sin plugins."
     />
+    <link rel="canonical" href="https://app.streamtray.workers.dev/" />
     <meta name="theme-color" content="#ffffff" />
 
     <!-- Open Graph / Discord / WhatsApp -->
@@ -36,6 +37,12 @@
     <meta name="twitter:image" content="https://app.streamtray.workers.dev/og-image.jpg?v=3" />
 
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+    />
     <link rel="stylesheet" href="/styles.css" />
     <style>
       html {
@@ -573,7 +580,7 @@
               <div class="preview-canvas">
                 <!-- Meme 1: Transparent Cat -->
                 <div id="demoCat" class="demo-overlay" style="left: 44%; top: 28%; width: 22%; height: 38%">
-                  <img src="/memes/cat.png" alt="" />
+                  <img src="/memes/cat.webp" alt="" width="320" height="320" decoding="async" />
                   <span class="demo-handle" style="top: -4px; left: -4px"></span>
                   <span class="demo-handle" style="top: -4px; right: -4px"></span>
                   <span class="demo-handle" style="bottom: -4px; left: -4px"></span>
@@ -589,7 +596,7 @@
                     <span id="homerStateLabel">meme_homero.jpg</span>
                   </div>
                   <div class="demo-window-body">
-                    <img src="/memes/homer.jpg" alt="" />
+                    <img src="/memes/homer.webp" alt="" width="360" height="360" decoding="async" />
                   </div>
                   <span class="demo-handle" style="top: -4px; left: -4px"></span>
                   <span class="demo-handle" style="top: -4px; right: -4px"></span>
@@ -605,13 +612,13 @@
               <div style="font-size: 12px; font-weight: 600">Bandeja <span class="count-pill">2</span></div>
               <div id="trayCardCat" class="mock-card">
                 <div class="mock-thumb">
-                  <img src="/memes/cat.png" alt="" />
+                  <img src="/memes/cat.webp" alt="" width="80" height="80" loading="lazy" decoding="async" />
                 </div>
                 <div style="font-size: 11px; color: var(--muted)">@carlos_mod</div>
               </div>
               <div id="trayCardHomer" class="mock-card">
                 <div class="mock-thumb" style="background: #fef08a">
-                  <img src="/memes/homer.jpg" alt="" style="object-fit: cover" />
+                  <img src="/memes/homer.webp" alt="" width="80" height="80" loading="lazy" decoding="async" style="object-fit: cover" />
                 </div>
                 <div style="font-size: 11px; color: var(--muted)">@lucia_mod</div>
               </div>
@@ -695,7 +702,7 @@
               <li>Botón de pánico y enlace OBS rotable</li>
               <li>Autolimpieza automática cada 6 horas</li>
             </ul>
-            <span class="btn" style="height: 40px; width: 100%; opacity: 0.55; cursor: default" aria-disabled="true">
+            <span class="btn" style="height: 40px; width: 100%; color: var(--muted); background: var(--surface-subtle); cursor: default" aria-disabled="true">
               Cerrado por ahora
             </span>
           </div>
@@ -732,13 +739,18 @@
           <span>StreamTray</span>
         </a>
         <div style="display: inline-flex; align-items: center; gap: 18px; flex-wrap: wrap">
-          <a href="/privacidad" style="color: var(--muted); text-decoration: none">Privacidad</a>
-          <a href="/terminos" style="color: var(--muted); text-decoration: none">Términos</a>
-          <a href="/reembolsos" style="color: var(--muted); text-decoration: none">Reembolsos</a>
+          <a href="/privacidad" style="color: var(--muted); text-decoration: none">Política de privacidad</a>
+          <a href="/terminos" style="color: var(--muted); text-decoration: none">Términos de servicio</a>
+          <a href="/reembolsos" style="color: var(--muted); text-decoration: none">Política de reembolsos</a>
+          <a href="mailto:earboledagiraldo@gmail.com" style="color: var(--muted); text-decoration: none">Contacto</a>
           <div style="display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-weight: 500">
             <img
-              src="/eijikyun.png"
+              src="/eijikyun.webp"
               alt="eijjikyun"
+              width="22"
+              height="22"
+              loading="lazy"
+              decoding="async"
               style="width: 22px; height: 22px; border-radius: 6px; object-fit: cover; display: block"
             />
             <span>Un proyecto de eijjikyun</span>
@@ -746,6 +758,17 @@
         </div>
       </div>
     </footer>
+
+    <div id="cookieBanner" class="cookie-banner" role="dialog" aria-label="Aviso de cookies">
+      <p>
+        Usamos cookies técnicas esenciales para mantener tu sesión segura y recordar tu preferencia de tema.
+        Consulta nuestra <a href="/privacidad">Política de privacidad</a>.
+      </p>
+      <div class="cookie-banner-actions">
+        <button id="cookieEssentialBtn" class="btn btn-ghost btn-sm" type="button">Solo esenciales</button>
+        <button id="cookieAcceptBtn" class="btn btn-primary btn-sm" type="button">Aceptar</button>
+      </div>
+    </div>
 
     <script type="module" src="/js/index.js"></script>
   </body>

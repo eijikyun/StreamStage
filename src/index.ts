@@ -19,12 +19,12 @@ function pageCsp(url: URL): string {
   const wsOrigin = `${url.protocol === 'https:' ? 'wss:' : 'ws:'}//${url.host}`;
   return [
     "default-src 'self'",
-    "script-src 'self' https://cdn.paddle.com https://sandbox-cdn.paddle.com",
+    "script-src 'self' https://cdn.paddle.com https://sandbox-cdn.paddle.com https://static.cloudflareinsights.com",
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://cdn.paddle.com https://sandbox-cdn.paddle.com",
     "font-src 'self' https://fonts.gstatic.com",
     `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES} ${YOUTUBE_THUMB_ORIGIN} https://*.paddle.com`,
     "media-src 'self' blob:",
-    `connect-src 'self' ${wsOrigin} https://*.paddle.com`,
+    `connect-src 'self' ${wsOrigin} https://*.paddle.com https://cloudflareinsights.com`,
     `frame-src 'self' ${YOUTUBE_FRAME_ORIGIN} https://buy.paddle.com https://sandbox-buy.paddle.com https://checkout.paddle.com https://sandbox-checkout.paddle.com`,
     "object-src 'none'",
     "base-uri 'none'",

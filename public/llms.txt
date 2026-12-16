@@ -1,0 +1,25 @@
+# StreamTray
+
+> StreamTray es una plataforma web en tiempo real para streamers y sus moderadores. Permite arrastrar imágenes, GIFs, videos cortos, audios y texto directamente sobre un overlay transparente 1920x1080 en OBS Studio sin instalar plugins.
+
+## Funcionalidades principales
+
+- **Overlay único para OBS:** una sola Fuente de Navegador transparente con enlace rotable y botón de pánico instantáneo (`Ctrl+Shift+X`).
+- **Bandeja colaborativa y permisos de moderadores:** tres niveles de permisos (Mod básico con cola de aprobación, Mod medio y Mod experto) y modo "Mods en vivo" opcional.
+- **Vista previa en tiempo real:** retransmisión P2P de baja latencia para que los moderadores ubiquen elementos con precisión.
+- **Control total:** margen gris fuera de cámara para preparar elementos antes de moverlos al directo.
+
+## Planes
+
+- **StreamTray Pro:** $6 USD/mes o $59 USD/año. Incluye hasta 5 salas, 15 moderadores simultáneos, videos y audios HD hasta 20 MB, modo Mods en vivo y biblioteca permanente.
+
+## Páginas públicas
+
+- [Inicio y planes](https://app.streamtray.workers.dev/)
+- [Política de privacidad](https://app.streamtray.workers.dev/privacidad)
+- [Términos de servicio](https://app.streamtray.workers.dev/terminos)
+- [Política de reembolsos](https://app.streamtray.workers.dev/reembolsos)
+
+## Contacto
+
+- Correo de soporte: earboledagiraldo@gmail.com

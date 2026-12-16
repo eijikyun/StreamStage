@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /ws/
+Disallow: /studio
+Disallow: /mod
+Disallow: /overlay
+Disallow: /dashboard
+
+Sitemap: https://app.streamtray.workers.dev/sitemap.xml
