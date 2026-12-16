@@ -78,13 +78,15 @@ export function showToast(msg, ms = 2200) {
 export function buildSandboxedWidgetFrame(code) {
   const frame = document.createElement('iframe');
   frame.setAttribute('sandbox', 'allow-scripts');
+  frame.setAttribute('allowtransparency', 'true');
   frame.referrerPolicy = 'no-referrer';
   frame.className = 'widget-frame';
   frame.title = 'Recurso visual aislado';
   frame.srcdoc =
     '<!doctype html><html><head><meta charset="utf-8" />' +
+    '<meta name="color-scheme" content="light" />' +
     '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'; img-src data:; font-src data:;" />' +
-    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent;font-family:system-ui,-apple-system,sans-serif;}</style>' +
+    '<style>html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:transparent !important;color-scheme:light;font-family:system-ui,-apple-system,sans-serif;}</style>' +
     '</head><body>' +
     String(code || '') +
     '</body></html>';
