@@ -1,4 +1,5 @@
 import { RoomSocket, buildDrawingSvg } from '/shared.js';
+import { LiveChatWidget } from '/js/chat-widget.js';
 
 const params = new URLSearchParams(location.search);
 const roomId = params.get('room');
@@ -6,6 +7,7 @@ const token = params.get('token');
 const root = document.getElementById('root');
 const alertLayer = document.getElementById('alertLayer');
 const nodes = new Map();
+const chatWidget = new LiveChatWidget(root);
 
 function showBroadcastAlert(alert) {
   const card = document.createElement('div');
@@ -189,12 +191,13 @@ if (roomId && token) {
     token,
     name: 'OBS',
     // Lets the studio warn when OBS keeps an old cached copy of this page (see OVERLAY_VERSION in room.ts)
-    extraParams: { v: 4 },
+    extraParams: { v: 5 },
     onMessage: (msg) => {
       switch (msg.type) {
         case 'sync':
           clearAll();
           for (const item of msg.stage || []) upsert(item);
+          chatWidget.applyConfig(msg.settings?.chat);
           break;
         case 'stage:added':
         case 'stage:updated':
@@ -211,6 +214,10 @@ if (roomId && token) {
             }
             for (const item of msg.stage) upsert(item);
           }
+          if (msg.settings?.chat) chatWidget.applyConfig(msg.settings.chat);
+          break;
+        case 'chat:test':
+          chatWidget.pushMessage(msg);
           break;
         case 'alert:fired':
           if (msg.alert) showBroadcastAlert(msg.alert);
@@ -218,6 +225,7 @@ if (roomId && token) {
         case 'room:panic':
           clearAll();
           alertLayer.innerHTML = '';
+          chatWidget.clear();
           break;
       }
     },

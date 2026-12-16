@@ -13,6 +13,7 @@ import {
   modLevelIcon,
   modLevelInfo,
 } from '/shared.js';
+import { LiveChatWidget } from '/js/chat-widget.js';
 
 initThemeToggle(document.getElementById('themeToggleBtn'));
 
@@ -67,11 +68,22 @@ const els = {
   tabTrayBtn: document.getElementById('tabTrayBtn'),
   tabQueueBtn: document.getElementById('tabQueueBtn'),
   tabAlertsBtn: document.getElementById('tabAlertsBtn'),
+  tabChatBtn: document.getElementById('tabChatBtn'),
   trayPanel: document.getElementById('trayPanel'),
   queuePanel: document.getElementById('queuePanel'),
   queueCount: document.getElementById('queueCount'),
   queueList: document.getElementById('queueList'),
   alertsPanel: document.getElementById('alertsPanel'),
+  chatPanel: document.getElementById('chatPanel'),
+  chatForm: document.getElementById('chatForm'),
+  chatEnabledToggle: document.getElementById('chatEnabledToggle'),
+  chatPlatform: document.getElementById('chatPlatform'),
+  chatChannel: document.getElementById('chatChannel'),
+  chatStyle: document.getElementById('chatStyle'),
+  chatPosition: document.getElementById('chatPosition'),
+  chatMaxMessages: document.getElementById('chatMaxMessages'),
+  chatActiveSeconds: document.getElementById('chatActiveSeconds'),
+  chatTestBtn: document.getElementById('chatTestBtn'),
   alertCount: document.getElementById('alertCount'),
   alertForm: document.getElementById('alertForm'),
   alertTitle: document.getElementById('alertTitle'),
@@ -309,12 +321,38 @@ function renderTray() {
   els.trayList.append(frag);
 }
 
+const chatPreview = new LiveChatWidget(els.stageCanvas);
+
 function applySettingsUI() {
   els.allowModsToggle.checked = Boolean(settings.allowModsLive);
   els.muteAllBtn.textContent = settings.mutedAll ? 'Audio muteado' : 'Audio activo';
   els.muteAllBtn.classList.toggle('btn-danger-soft', Boolean(settings.mutedAll));
   els.muteAllBtn.classList.toggle('btn-ghost', !settings.mutedAll);
   els.defaultDuration.value = String(settings.defaultDurationSec || 0);
+
+  const chat = settings.chat || {
+    enabled: false,
+    platform: 'twitch',
+    channel: '',
+    style: 'cards',
+    position: 'bottom-left',
+    maxMessages: 5,
+    activeSeconds: 12,
+  };
+  if (els.chatEnabledToggle) {
+    els.chatEnabledToggle.checked = Boolean(chat.enabled);
+    els.chatPlatform.value = chat.platform || 'twitch';
+    if (document.activeElement !== els.chatChannel) els.chatChannel.value = chat.channel || '';
+    els.chatStyle.value = chat.style || 'cards';
+    els.chatPosition.value = chat.position || 'bottom-left';
+    els.chatMaxMessages.value = String(chat.maxMessages ?? 5);
+    els.chatActiveSeconds.value = String(chat.activeSeconds ?? 12);
+    els.chatChannel.placeholder =
+      els.chatPlatform.value === 'youtube'
+        ? 'URL del directo o ID de YouTube (11 caracteres)'
+        : 'Ej. elrubius (usuario de Twitch)';
+  }
+  chatPreview.applyConfig(chat);
 }
 
 function updatePresence(p) {
@@ -494,10 +532,14 @@ if (await initAuth()) {
           applySettingsUI();
           if (msg.stage) stage.setItems(msg.stage);
           break;
+        case 'chat:test':
+          chatPreview.pushMessage(msg);
+          break;
         case 'room:panic':
           settings = msg.settings;
           applySettingsUI();
           stage.clearAll();
+          chatPreview.clear();
           showToast('Pantalla limpiada y audio muteado');
           break;
       }
@@ -609,23 +651,75 @@ els.regenModBtn.onclick = () => regenerate('modToken');
 els.regenDockBtn.onclick = () => regenerate('dockToken');
 els.copyDockBtn.onclick = () => copyText(els.dockUrlInput.value, 'Enlace del panel de OBS copiado');
 
-// --- Sidebar Tabs (Bandeja / Cola / Alertas) ---
+// --- Sidebar Tabs (Bandeja / Cola / Alertas / Chat) ---
 function switchSidebarTab(tab) {
   const isTray = tab === 'tray';
   const isQueue = tab === 'queue';
   const isAlerts = tab === 'alerts';
+  const isChat = tab === 'chat';
   els.trayPanel.style.display = isTray ? 'flex' : 'none';
   els.queuePanel.style.display = isQueue ? 'flex' : 'none';
   els.alertsPanel.style.display = isAlerts ? 'flex' : 'none';
+  if (els.chatPanel) els.chatPanel.style.display = isChat ? 'flex' : 'none';
   els.tabTrayBtn.className = isTray ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.tabQueueBtn.className = isQueue ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.tabAlertsBtn.className = isAlerts ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
+  if (els.tabChatBtn) els.tabChatBtn.className = isChat ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm';
   els.clearTrayBtn.style.display = isTray && tray.size > 0 ? 'inline-flex' : 'none';
 }
 
 els.tabTrayBtn.onclick = () => switchSidebarTab('tray');
 els.tabQueueBtn.onclick = () => switchSidebarTab('queue');
 els.tabAlertsBtn.onclick = () => switchSidebarTab('alerts');
+if (els.tabChatBtn) els.tabChatBtn.onclick = () => switchSidebarTab('chat');
+
+function collectChatSettings() {
+  return {
+    enabled: Boolean(els.chatEnabledToggle?.checked),
+    platform: els.chatPlatform?.value === 'youtube' ? 'youtube' : 'twitch',
+    channel: (els.chatChannel?.value || '').trim(),
+    style: els.chatStyle?.value || 'cards',
+    position: els.chatPosition?.value || 'bottom-left',
+    maxMessages: Math.max(1, Math.min(15, Number(els.chatMaxMessages?.value) || 5)),
+    activeSeconds: Math.max(0, Math.min(120, Number(els.chatActiveSeconds?.value ?? 12))),
+  };
+}
+
+function saveChatSettings(toastMsg) {
+  const chat = collectChatSettings();
+  socket?.send({ type: 'room:settings', settings: { chat } });
+  if (toastMsg) showToast(toastMsg);
+}
+
+els.chatPlatform?.addEventListener('change', () => {
+  els.chatChannel.placeholder =
+    els.chatPlatform.value === 'youtube'
+      ? 'URL del directo o ID de YouTube (11 caracteres)'
+      : 'Ej. elrubius (usuario de Twitch)';
+});
+
+els.chatEnabledToggle?.addEventListener('change', () => {
+  saveChatSettings(els.chatEnabledToggle.checked ? 'Chat en pantalla activado' : 'Chat en pantalla ocultado');
+});
+
+els.chatForm?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  saveChatSettings('Configuración de chat guardada');
+});
+
+els.chatTestBtn?.addEventListener('click', () => {
+  if (!els.chatEnabledToggle.checked) {
+    els.chatEnabledToggle.checked = true;
+    saveChatSettings();
+  }
+  const samples = [
+    { author: 'CarlosMod', text: '¡Buena jugada! El chat está explotando 🔥', color: '#a78bfa' },
+    { author: 'LuciaGG', text: 'Se ve súper limpio el overlay con este diseño', color: '#34d399' },
+    { author: 'EijiViewer', text: 'Probando la opacidad automática del chat en directo', color: '#60a5fa' },
+  ];
+  const pick = samples[Math.floor(Math.random() * samples.length)];
+  socket?.send({ type: 'chat:test', ...pick });
+});
 
 function renderQueue() {
   const list = Array.from(queue.values()).reverse();

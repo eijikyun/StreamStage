@@ -521,7 +521,130 @@ export async function handleApiRequest(request: Request, env: Env): Promise<Resp
     });
   }
 
-  // 6. Serve proxied media: GET /api/media/rooms/:roomId/:file
+  // 6. YouTube Live Chat read-only proxy: GET /api/chat/youtube?v=<11-char-id>[&c=<cont>&k=<apiKey>]
+  if (pathname === '/api/chat/youtube' && request.method === 'GET') {
+    const videoId = (url.searchParams.get('v') || '').trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(videoId)) {
+      return Response.json({ error: 'ID de video de YouTube inválido' }, { status: 400, headers: securityHeaders() });
+    }
+    let continuation = (url.searchParams.get('c') || '').trim();
+    let apiKey = (url.searchParams.get('k') || '').trim();
+    if (continuation.length > 500 || (apiKey && !/^[A-Za-z0-9_-]{20,80}$/.test(apiKey))) {
+      return Response.json({ error: 'Parámetros de chat inválidos' }, { status: 400, headers: securityHeaders() });
+    }
+
+    const ytHeaders = {
+      'User-Agent':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      'Accept-Language': 'es-ES,es;q=0.9,en;q=0.8',
+    };
+
+    try {
+      if (!continuation || !apiKey) {
+        const pageRes = await fetch(`https://www.youtube.com/live_chat?is_popout=1&v=${videoId}`, {
+          headers: ytHeaders,
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!pageRes.ok) {
+          return Response.json({ messages: [], live: false }, { headers: securityHeaders() });
+        }
+        const html = await pageRes.text();
+        const keyMatch = html.match(/"INNERTUBE_API_KEY":"([A-Za-z0-9_-]{20,80})"/);
+        const contMatch = html.match(/"continuation":"([^"]{20,450})"/);
+        if (!keyMatch || !contMatch) {
+          return Response.json({ messages: [], live: false }, { headers: securityHeaders() });
+        }
+        apiKey = keyMatch[1];
+        continuation = contMatch[1];
+        return Response.json(
+          { messages: [], live: true, continuation, apiKey, pollMs: 3000 },
+          { headers: securityHeaders() }
+        );
+      }
+
+      const apiRes = await fetch(`https://www.youtube.com/youtubei/v1/live_chat/get_live_chat?key=${apiKey}`, {
+        method: 'POST',
+        headers: { ...ytHeaders, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          context: { client: { clientName: 'WEB', clientVersion: '2.20240701.00.00' } },
+          continuation,
+        }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (!apiRes.ok) {
+        return Response.json({ messages: [], live: false }, { headers: securityHeaders() });
+      }
+      const data = (await apiRes.json()) as {
+        continuationContents?: {
+          liveChatContinuation?: {
+            continuations?: Array<{
+              invalidationContinuationData?: { continuation?: string; timeoutMs?: number };
+              timedContinuationData?: { continuation?: string; timeoutMs?: number };
+            }>;
+            actions?: Array<{
+              addChatItemAction?: {
+                item?: {
+                  liveChatTextMessageRenderer?: {
+                    id?: string;
+                    authorName?: { simpleText?: string };
+                    message?: { runs?: Array<{ text?: string; emoji?: { shortcuts?: string[] } }> };
+                    authorBadges?: Array<{ liveChatAuthorBadgeRenderer?: { tooltip?: string } }>;
+                  };
+                };
+              };
+            }>;
+          };
+        };
+      };
+
+      const contBlock = data.continuationContents?.liveChatContinuation;
+      const nextContObj = contBlock?.continuations?.[0];
+      const nextCont =
+        nextContObj?.invalidationContinuationData?.continuation ||
+        nextContObj?.timedContinuationData?.continuation ||
+        continuation;
+      const pollMs = Math.max(
+        2500,
+        Math.min(
+          10000,
+          nextContObj?.invalidationContinuationData?.timeoutMs ||
+            nextContObj?.timedContinuationData?.timeoutMs ||
+            3500
+        )
+      );
+
+      const messages: Array<{ id: string; author: string; text: string; badge?: string }> = [];
+      for (const act of contBlock?.actions || []) {
+        const r = act.addChatItemAction?.item?.liveChatTextMessageRenderer;
+        if (!r?.id) continue;
+        const author = (r.authorName?.simpleText || 'Viewer').slice(0, 40);
+        const text = (r.message?.runs || [])
+          .map((run) => run.text || run.emoji?.shortcuts?.[0] || '')
+          .join('')
+          .trim()
+          .slice(0, 260);
+        if (!text) continue;
+        const badgeTip = r.authorBadges?.[0]?.liveChatAuthorBadgeRenderer?.tooltip || '';
+        const badge = /owner|propietario/i.test(badgeTip)
+          ? 'HOST'
+          : /moderator|moderador/i.test(badgeTip)
+            ? 'MOD'
+            : /member|miembro/i.test(badgeTip)
+              ? 'MEM'
+              : undefined;
+        messages.push({ id: r.id, author, text, badge });
+      }
+
+      return Response.json(
+        { messages, live: true, continuation: nextCont, apiKey, pollMs },
+        { headers: securityHeaders() }
+      );
+    } catch {
+      return Response.json({ messages: [], live: false }, { headers: securityHeaders() });
+    }
+  }
+
+  // 7. Serve proxied media: GET /api/media/rooms/:roomId/:file
   if (pathname.startsWith('/api/media/') && (request.method === 'GET' || request.method === 'HEAD')) {
     const key = decodeURIComponent(pathname.slice('/api/media/'.length));
     const parsed = validateMediaKey(key);

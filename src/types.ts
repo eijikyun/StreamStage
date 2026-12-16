@@ -67,10 +67,25 @@ export interface RoomTokens {
 /** How a client got in: owner session, OBS dock link, legacy room without owner, or a mod/overlay token. */
 export type AuthVia = 'owner' | 'dock' | 'legacy' | 'token';
 
+export type ChatPlatform = 'twitch' | 'youtube';
+export type ChatStyle = 'cards' | 'minimal' | 'ticker' | 'bubble';
+export type ChatPosition = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right' | 'bottom-bar';
+
+export interface ChatWidgetConfig {
+  enabled: boolean;
+  platform: ChatPlatform;
+  channel: string;
+  style: ChatStyle;
+  position: ChatPosition;
+  maxMessages: number; // 1..15
+  activeSeconds: number; // 0 = always visible, 3..120 = fade out after inactivity
+}
+
 export interface RoomSettings {
   allowModsLive: boolean;
   mutedAll: boolean;
   defaultDurationSec: number; // 0 = stay until removed
+  chat?: ChatWidgetConfig;
 }
 
 export interface RoomMeta {

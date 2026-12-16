@@ -24,7 +24,7 @@ function pageCsp(url: URL): string {
     "font-src 'self' https://fonts.gstatic.com",
     `img-src 'self' data: blob: https://*.googleusercontent.com ${GIF_CSP_SOURCES} ${YOUTUBE_THUMB_ORIGIN} https://*.paddle.com`,
     "media-src 'self' blob:",
-    `connect-src 'self' ${wsOrigin} https://*.paddle.com https://cloudflareinsights.com`,
+    `connect-src 'self' ${wsOrigin} https://*.paddle.com https://cloudflareinsights.com wss://irc-ws.chat.twitch.tv`,
     `frame-src 'self' ${YOUTUBE_FRAME_ORIGIN} https://buy.paddle.com https://sandbox-buy.paddle.com https://checkout.paddle.com https://sandbox-checkout.paddle.com`,
     "object-src 'none'",
     "base-uri 'none'",

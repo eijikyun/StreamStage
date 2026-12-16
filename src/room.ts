@@ -69,17 +69,48 @@ const MAX_POINTS_PER_STROKE = 400;
 const MAX_RECENTLY_REMOVED = 40;
 // Bump when the OBS overlay page learns to draw something new, so the studio can ask
 // the streamer to refresh the browser source cache (2 = drawings)
-const OVERLAY_VERSION = 4; // 3 = YouTube, 4 = mirror
+const OVERLAY_VERSION = 5; // 3 = YouTube, 4 = mirror, 5 = live chat
 const RECENTLY_REMOVED_MS = 15 * 60 * 1000;
 
 type AuthResult = { role: Role; via: AuthVia };
 type MediaRow = { key: string; size: number; created_at: number; src: 'sqlite' | 'r2' };
 
+const DEFAULT_CHAT: NonNullable<RoomSettings['chat']> = {
+  enabled: false,
+  platform: 'twitch',
+  channel: '',
+  style: 'cards',
+  position: 'bottom-left',
+  maxMessages: 5,
+  activeSeconds: 12,
+};
+
 const DEFAULT_SETTINGS: RoomSettings = {
   allowModsLive: false,
   mutedAll: false,
   defaultDurationSec: 0,
+  chat: { ...DEFAULT_CHAT },
 };
+
+function sanitizeChatChannel(platform: 'twitch' | 'youtube', raw: unknown): string {
+  const s = String(raw ?? '').trim().slice(0, 180);
+  if (!s) return '';
+  if (platform === 'twitch') {
+    const cleaned = s
+      .replace(/^https?:\/\/(www\.)?twitch\.tv\//i, '')
+      .replace(/^@/, '')
+      .split(/[/?#]/)[0]
+      .toLowerCase()
+      .replace(/[^a-z0-9_]/g, '')
+      .slice(0, 32);
+    return cleaned;
+  }
+  // YouTube: accept 11-char video ID or watch/live/youtu.be URL
+  const ytMatch = s.match(/(?:v=|\/live\/|youtu\.be\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+  if (ytMatch) return ytMatch[1];
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  return s.replace(/[^A-Za-z0-9_@-]/g, '').slice(0, 48);
+}
 
 export class StreamRoom extends DurableObject<Env> {
   private meta: RoomMeta | null = null;
@@ -1504,12 +1535,53 @@ export class StreamRoom extends DurableObject<Env> {
         if (typeof patch.defaultDurationSec === 'number') {
           this.settings.defaultDurationSec = clamp(patch.defaultDurationSec, 0, 300);
         }
+        if (patch.chat && typeof patch.chat === 'object') {
+          const prev = this.settings.chat ?? { ...DEFAULT_CHAT };
+          const platform = patch.chat.platform === 'youtube' ? 'youtube' : patch.chat.platform === 'twitch' ? 'twitch' : prev.platform;
+          const style =
+            patch.chat.style === 'cards' ||
+            patch.chat.style === 'minimal' ||
+            patch.chat.style === 'ticker' ||
+            patch.chat.style === 'bubble'
+              ? patch.chat.style
+              : prev.style;
+          const position =
+            patch.chat.position === 'bottom-left' ||
+            patch.chat.position === 'bottom-right' ||
+            patch.chat.position === 'top-left' ||
+            patch.chat.position === 'top-right' ||
+            patch.chat.position === 'bottom-bar'
+              ? patch.chat.position
+              : prev.position;
+          const channel =
+            patch.chat.channel !== undefined ? sanitizeChatChannel(platform, patch.chat.channel) : prev.channel;
+          const maxMessages =
+            typeof patch.chat.maxMessages === 'number' && Number.isFinite(patch.chat.maxMessages)
+              ? clamp(Math.round(patch.chat.maxMessages), 1, 15)
+              : prev.maxMessages;
+          const rawActive =
+            typeof patch.chat.activeSeconds === 'number' && Number.isFinite(patch.chat.activeSeconds)
+              ? Math.round(patch.chat.activeSeconds)
+              : prev.activeSeconds;
+          const activeSeconds = rawActive <= 0 ? 0 : clamp(rawActive, 3, 120);
+          const enabled = typeof patch.chat.enabled === 'boolean' ? patch.chat.enabled : prev.enabled;
+          this.settings.chat = { enabled, platform, channel, style, position, maxMessages, activeSeconds };
+        }
         await this.persistState();
         this.broadcast({
           type: 'room:settings',
           settings: this.settings,
           stage: Array.from(this.stage.values()),
         });
+        break;
+      }
+
+      case 'chat:test': {
+        if (att.role !== 'admin') return;
+        const author = sanitizeDisplayName(msg.author, 'ViewerPro');
+        const text = sanitizePlainText(msg.text, 240) || '¡Hola directo! Probando el chat en vivo de StreamTray';
+        const color = sanitizeHexColor(String(msg.color ?? ''), '#8b5cf6');
+        this.broadcast({ type: 'chat:test', author, text, color, badge: 'MOD' }, ['admin', 'overlay']);
         break;
       }
 

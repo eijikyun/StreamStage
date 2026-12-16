@@ -1336,3 +1336,100 @@ button, input, select {
   align-items: center;
   gap: 8px;
 }
+
+/* Live Chat Widget preview inside Studio canvas */
+.stage-canvas .st-chat-layer {
+  position: absolute;
+  z-index: 45;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 30%;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  font-size: 11px;
+  line-height: 1.35;
+}
+.stage-canvas .st-chat-layer.active {
+  opacity: 1;
+}
+.stage-canvas .st-chat-pos-bottom-left { left: 2.2%; bottom: 3.5%; }
+.stage-canvas .st-chat-pos-bottom-right { right: 2.2%; bottom: 3.5%; }
+.stage-canvas .st-chat-pos-top-left { left: 2.2%; top: 3.5%; }
+.stage-canvas .st-chat-pos-top-right { right: 2.2%; top: 3.5%; }
+.stage-canvas .st-chat-pos-bottom-bar {
+  left: 2.2%;
+  right: 2.2%;
+  bottom: 2.8%;
+  width: auto;
+}
+.stage-canvas .st-chat-style-ticker {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  overflow: hidden;
+  align-items: center;
+  justify-content: flex-end;
+  width: 95.6%;
+  left: 2.2%;
+  right: 2.2%;
+}
+.stage-canvas .st-chat-msg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px;
+  color: #ffffff;
+  word-break: break-word;
+}
+.stage-canvas .st-chat-author-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.stage-canvas .st-chat-badge {
+  font-size: 8.5px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 3px;
+  background: var(--chat-accent, #5b4bff);
+  color: #09090b;
+}
+.stage-canvas .st-chat-author {
+  font-weight: 700;
+}
+.stage-canvas .st-chat-author::after {
+  content: ':';
+  color: rgba(255, 255, 255, 0.65);
+  margin-left: 1px;
+}
+.stage-canvas .st-chat-style-cards .st-chat-msg {
+  background: rgba(12, 14, 20, 0.86);
+  border-left: 3px solid var(--chat-accent, #5b4bff);
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.stage-canvas .st-chat-style-minimal .st-chat-msg {
+  background: rgba(12, 14, 20, 0.35);
+  border-radius: 4px;
+  padding: 2px 5px;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.95);
+}
+.stage-canvas .st-chat-style-bubble .st-chat-msg {
+  background: rgba(17, 24, 39, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 14px;
+  padding: 5px 9px;
+  width: fit-content;
+  max-width: 100%;
+}
+.stage-canvas .st-chat-style-ticker .st-chat-msg {
+  flex-shrink: 0;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  background: rgba(12, 14, 20, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 999px;
+  padding: 4px 9px;
+}
