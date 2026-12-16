@@ -28,6 +28,8 @@ export function initThemeToggle(btnEl) {
   btnEl.addEventListener('click', () => {
     const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
     document.documentElement.dataset.theme = next;
+    document.documentElement.style.backgroundColor = next === 'dark' ? '#050506' : '';
+    document.documentElement.style.colorScheme = next;
     localStorage.setItem('streamtray_theme', next);
     renderIcon();
   });
