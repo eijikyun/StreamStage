@@ -1515,64 +1515,6 @@ export class InteractiveStage {
     });
   }
 
-  attachEdgeResize(handle, id, dir) {
-    handle.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      const item = this.items.get(id);
-      const node = this.nodes.get(id);
-      if (!item || !node) return;
-
-      this.draggingId = id;
-      const rect = this.canvasEl.getBoundingClientRect();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const origX = item.x;
-      const origY = item.y;
-      const origW = item.width;
-      const origH = item.height;
-      const before = this.snapshot(item);
-
-      const onMove = (ev) => {
-        const dxPct = ((ev.clientX - startX) / rect.width) * 100;
-        const dyPct = ((ev.clientY - startY) / rect.height) * 100;
-
-        if (dir === 'e') {
-          item.width = Math.max(4, Math.min(120, origW + dxPct));
-        } else if (dir === 'w') {
-          const nextW = Math.max(4, Math.min(120, origW - dxPct));
-          item.x = origX + (origW - nextW);
-          item.width = nextW;
-        } else if (dir === 's') {
-          item.height = Math.max(4, Math.min(120, origH + dyPct));
-        } else if (dir === 'n') {
-          const nextH = Math.max(4, Math.min(120, origH - dyPct));
-          item.y = origY + (origH - nextH);
-          item.height = nextH;
-        }
-
-        node.style.left = `${item.x}%`;
-        node.style.top = `${item.y}%`;
-        node.style.width = `${item.width}%`;
-        node.style.height = `${item.height}%`;
-        this.emitThrottled(id, { x: item.x, y: item.y, width: item.width, height: item.height }, false);
-      };
-
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-        this.draggingId = null;
-        this.onUpdate?.(id, { x: item.x, y: item.y, width: item.width, height: item.height }, true);
-        this.recordUpdate(id, before);
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-  }
-
   attachResize(handle, id) {
     handle.addEventListener('pointerdown', (e) => {
       e.stopPropagation();
@@ -1705,64 +1647,6 @@ export class InteractiveStage {
         window.removeEventListener('pointercancel', onUp);
         this.draggingId = null;
         this.onUpdate?.(id, { rotation: item.rotation }, true);
-        this.recordUpdate(id, before);
-      };
-
-      window.addEventListener('pointermove', onMove);
-      window.addEventListener('pointerup', onUp);
-      window.addEventListener('pointercancel', onUp);
-    });
-  }
-
-  attachEdgeResize(handle, id, dir) {
-    handle.addEventListener('pointerdown', (e) => {
-      e.stopPropagation();
-      e.preventDefault();
-      const item = this.items.get(id);
-      const node = this.nodes.get(id);
-      if (!item || !node) return;
-
-      this.draggingId = id;
-      const rect = this.canvasEl.getBoundingClientRect();
-      const startX = e.clientX;
-      const startY = e.clientY;
-      const origX = item.x;
-      const origY = item.y;
-      const origW = item.width;
-      const origH = item.height;
-      const before = this.snapshot(item);
-
-      const onMove = (ev) => {
-        const dxPct = ((ev.clientX - startX) / rect.width) * 100;
-        const dyPct = ((ev.clientY - startY) / rect.height) * 100;
-
-        if (dir === 'e') {
-          item.width = Math.max(4, Math.min(120, origW + dxPct));
-        } else if (dir === 'w') {
-          const nextW = Math.max(4, Math.min(120, origW - dxPct));
-          item.x = origX + (origW - nextW);
-          item.width = nextW;
-        } else if (dir === 's') {
-          item.height = Math.max(4, Math.min(120, origH + dyPct));
-        } else if (dir === 'n') {
-          const nextH = Math.max(4, Math.min(120, origH - dyPct));
-          item.y = origY + (origH - nextH);
-          item.height = nextH;
-        }
-
-        node.style.left = `${item.x}%`;
-        node.style.top = `${item.y}%`;
-        node.style.width = `${item.width}%`;
-        node.style.height = `${item.height}%`;
-        this.emitThrottled(id, { x: item.x, y: item.y, width: item.width, height: item.height }, false);
-      };
-
-      const onUp = () => {
-        window.removeEventListener('pointermove', onMove);
-        window.removeEventListener('pointerup', onUp);
-        window.removeEventListener('pointercancel', onUp);
-        this.draggingId = null;
-        this.onUpdate?.(id, { x: item.x, y: item.y, width: item.width, height: item.height }, true);
         this.recordUpdate(id, before);
       };
 
