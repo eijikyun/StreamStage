@@ -146,7 +146,7 @@
               <span>Chat</span>
             </button>
 
-            <button id="tabCodeBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Recursos visuales con código aislado">
+            <button id="tabCodeBtn" class="sidebar-tab" type="button" role="tab" aria-selected="false" title="Creaciones visuales e interactivas con código">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <polyline points="16 18 22 12 16 6" />
                 <polyline points="8 6 2 12 8 18" />
@@ -358,11 +358,11 @@
           </form>
         </div>
 
-        <!-- Isolated Visual Code Widget Panel -->
+        <!-- Visual Code Widget Panel -->
         <div id="codePanel" style="display: none; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto">
           <form id="codeWidgetForm" style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
             <p style="margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.45">
-              Crea recursos visuales con HTML, CSS, SVG o Canvas. Se ejecutan en un entorno totalmente aislado, sin acceso a red ni a tu cuenta.
+              Trae creaciones visuales e interactivas hechas con código directo a tu stream.
             </p>
 
             <div style="display: flex; gap: 6px; flex-wrap: wrap">
@@ -377,18 +377,18 @@
             </div>
 
             <div>
-              <label class="field-label" for="widgetCode">Código visual (HTML / CSS / JS aislado)</label>
+              <label class="field-label" for="widgetCode">Código</label>
               <textarea
                 id="widgetCode"
                 class="code-editor"
                 maxlength="16384"
-                placeholder="<style>...</style><div>...</div><script>...</script>"
+                placeholder="Pega aquí tu código visual..."
                 required
               ></textarea>
             </div>
 
             <div>
-              <label class="field-label">Vista previa aislada</label>
+              <label class="field-label">Vista previa</label>
               <div id="widgetPreviewBox" class="code-preview-box"></div>
             </div>
 

@@ -81,7 +81,7 @@ export function buildSandboxedWidgetFrame(code) {
   frame.setAttribute('allowtransparency', 'true');
   frame.referrerPolicy = 'no-referrer';
   frame.className = 'widget-frame';
-  frame.title = 'Recurso visual aislado';
+  frame.title = 'Recurso visual';
   frame.srcdoc =
     '<!doctype html><html><head><meta charset="utf-8" />' +
     '<meta name="color-scheme" content="light" />' +
